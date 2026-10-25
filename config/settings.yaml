@@ -1,0 +1,96 @@
+# =============================================================================
+# Konfigurasi terpusat pipeline data postur laptop
+# Semua path relatif terhadap root proyek (folder yang berisi file ini/..).
+# Setiap nilai di sini dibaca oleh kode (lihat utils/config.py). Jika Anda
+# mengubah nilai yang memengaruhi data (fitur, ambang, durasi), catat
+# perubahannya: hash file konfigurasi otomatis dicatat di manifest sesi.
+# =============================================================================
+
+versions:
+  schema_version: "1.0.0"       # versi skema kolom CSV
+  feature_version: "1.0.0"      # versi rumus fitur mentah (utils/geometry.py)
+  calibration_version: "1.0.0"  # versi rumus kalibrasi (utils/calibration.py)
+
+classes:                        # urutan juga menjadi urutan perekaman webcam
+  - tegak
+  - kepala_maju
+  - membungkuk
+  - miring
+
+ids:
+  participant_pattern: "^P[0-9]{3}$"   # contoh: P001 (pseudonim, BUKAN nama)
+  session_pattern: "^S[0-9]{3}$"       # contoh: S001
+
+paths:
+  raw_videos: data/raw_videos
+  staging: data/staging
+  processed: data/processed_csv
+  participants_out: data/processed_csv/participants
+  dataset_raw: data/processed_csv/dataset_features_raw.csv
+  dataset_calibrated: data/processed_csv/dataset_features_calibrated.csv
+  manifests: data/manifests/sessions
+  logs: results/logs
+  validation_reports: results/validation_reports
+
+mediapipe:
+  # Model PoseLandmarker (MediaPipe Tasks API). File diunduh terpisah
+  # (lihat README). Pilihan: pose_landmarker_lite/full/heavy.task
+  model_path: models/mediapipe/pose_landmarker_full.task
+  num_poses: 1
+  min_pose_detection_confidence: 0.5
+  min_pose_presence_confidence: 0.5
+  min_tracking_confidence: 0.5
+
+landmarks:
+  # Ambang visibilitas MediaPipe (0..1) per landmark agar dianggap valid.
+  visibility_threshold: 0.5
+  # Jika true, frame tanpa kedua telinga valid DITOLAK (fitur telinga wajib).
+  # Jika false, frame tetap valid tetapi fitur telinga = NaN dan
+  # ear_features_valid = 0. Default true agar dataset final bebas NaN.
+  require_ears: true
+  # Lebar bahu minimum (piksel) agar normalisasi stabil.
+  min_shoulder_width_px: 30.0
+  # Landmark harus berada di dalam frame (dengan toleransi margin normalisasi).
+  in_frame_margin: 0.0
+
+processing:
+  # Frame diambil maksimal pada laju ini (sampling berbasis timestamp).
+  # Contoh: video 30 fps dengan target 15 -> kira-kira tiap frame ke-2.
+  target_fps: 15.0
+  # Pastikan semua frame di-resize? null = pakai resolusi asli.
+  resize_width: null
+
+webcam:
+  camera_index: 0
+  frame_width: 1280
+  frame_height: 720
+  mirror_display: true     # hanya tampilan; fitur dihitung dari frame asli
+  countdown_seconds: 3
+
+video:
+  # Ekstensi yang dicari untuk <kelas><ekstensi> di data/raw_videos/<PID>/
+  extensions: [".mp4", ".avi", ".mov", ".mkv"]
+
+durations:
+  calibration_seconds: 30.0
+  class_target_seconds: 40.0   # durasi target rekaman per kelas (webcam)
+  class_min_seconds: 30.0      # durasi minimum sampel per kelas (webcam & video)
+
+calibration:
+  min_valid_frames: 150        # minimal frame kalibrasi valid
+  min_valid_ratio: 0.70        # valid / frame yang diproses
+  ratio_min_reference: 0.10    # |ref| minimum untuk transformasi rasio
+  # Batas Median Absolute Deviation selama kalibrasi (stabilitas postur).
+  max_mad:
+    nose_shoulder_vdist_norm: 0.10
+    nose_shoulder_hoffset_norm: 0.10
+    ear_shoulder_width_ratio: 0.10
+    shoulder_angle_deg: 4.0
+    ear_shoulder_vdist_norm: 0.10
+
+validation:
+  min_valid_frames_per_class: 150
+  min_valid_ratio_per_class: 0.60
+  # Peringatan jika rasio jumlah frame kelas terbanyak / tersedikit melebihi ini
+  imbalance_warning_ratio: 1.5
+  max_timestamp_seconds: 3600.0

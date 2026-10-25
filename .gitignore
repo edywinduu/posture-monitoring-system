@@ -1,0 +1,36 @@
+# Lingkungan virtual Python
+.venv/
+venv/
+ENV/
+
+# Bytecode & cache pengujian
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Data mentah video & staging sementara (JANGAN dimasukkan ke Git)
+data/raw_videos/*
+!data/raw_videos/.gitkeep
+data/staging/*
+!data/staging/.gitkeep
+data/csv/
+
+# Dataset gabungan otomatis diabaikan (dibuat ulang dengan script --rebuild),
+# sedangkan CSV & referensi kalibrasi final per partisipan di
+# data/processed_csv/participants/ dan manifest sesi di data/manifests/sessions/
+# DILACAK Git untuk kolaborasi tim.
+data/processed_csv/dataset_features_raw.csv
+data/processed_csv/dataset_features_calibrated.csv
+
+# Model biner & artefak pelatihan
+models/*
+!models/.gitkeep
+
+# Log & laporan validasi lokal
+results/logs/*
+!results/logs/.gitkeep
+results/validation_reports/*
+!results/validation_reports/.gitkeep
+
+# File sementara penulisan atomik
+.*.tmp
