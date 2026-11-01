@@ -10,7 +10,7 @@ from utils.config import resolve_path
 from utils.pipeline import process_participant_videos
 from utils.schema import CLASSES, PHASE_CALIBRATION, PHASE_SAMPLE, SOURCE_WEBCAM, read_csv_typed
 from utils.session import (SessionError, SessionExistsError, SessionStore, delete_participant,
-                           finalize_session, purge_unfinished_sessions, rebuild_combined)
+                        finalize_session, purge_unfinished_sessions, rebuild_combined)
 from utils.video_processing import SegmentMeta, SegmentRecorder, segment_stats
 
 
