@@ -10,13 +10,13 @@ from utils.config import resolve_path
 from utils.pipeline import process_participant_videos
 from utils.schema import CLASSES, PHASE_CALIBRATION, PHASE_SAMPLE, SOURCE_WEBCAM, read_csv_typed
 from utils.session import (SessionError, SessionExistsError, SessionStore, delete_participant,
-                        finalize_session, purge_unfinished_sessions, rebuild_combined)
+                        ensure_default_participant_meta, finalize_session, purge_unfinished_sessions, rebuild_combined)
 from utils.video_processing import SegmentMeta, SegmentRecorder, segment_stats
 
 
 def record(cfg, store, label, n=30, phase=PHASE_SAMPLE, fail_every=0, seg_suffix="t1"):
     seg = f"webcam_{label or 'calibration'}_{seg_suffix}"
-    meta = SegmentMeta(store.pid, store.sid, label, phase, SOURCE_WEBCAM, "", seg)
+    meta = SegmentMeta(store.pid, store.sid, label, phase, SOURCE_WEBCAM, "", seg, cohort=store.cohort)
     rec = SegmentRecorder(cfg, meta, FakeEstimator(fail_every=fail_every))
     for i in range(n):
         rec.process(np.zeros((240, 320, 3), np.uint8), i, i / 10)
@@ -24,8 +24,10 @@ def record(cfg, store, label, n=30, phase=PHASE_SAMPLE, fail_every=0, seg_suffix
     return df, segment_stats(df, n, n / 10), seg
 
 
-def webcam_session(cfg, pid="P903", sid="S001", classes=CLASSES, n=30):
-    store = SessionStore(cfg, pid, sid)
+def webcam_session(cfg, pid="P903", sid="S001", classes=CLASSES, n=30, cohort="dev", with_consent=True):
+    if with_consent:
+        ensure_default_participant_meta(cfg, pid, consent_given=True)
+    store = SessionStore(cfg, pid, sid, cohort=cohort)
     store.create(SOURCE_WEBCAM)
     df, st, seg = record(cfg, store, "", n=n, phase=PHASE_CALIBRATION)
     assert store.save_calibration(df, st, seg).passed
@@ -63,6 +65,7 @@ def test_cancelled_session_never_finalized(cfg):
 
 
 def test_failed_calibration_blocks_finalization(cfg):
+    ensure_default_participant_meta(cfg, "P904", consent_given=True)
     store = SessionStore(cfg, "P904", "S001")
     store.create(SOURCE_WEBCAM)
     df, st, seg = record(cfg, store, "", n=30, phase=PHASE_CALIBRATION, fail_every=2)  # 50% valid

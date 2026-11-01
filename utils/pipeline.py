@@ -9,13 +9,15 @@ membuat sesi TIDAK VALID (durasi kalibrasi tidak pernah dikurangi).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from utils.config import resolve_path
 from utils.schema import CLASSES, PHASE_CALIBRATION, PHASE_SAMPLE, SOURCE_VIDEO
 from utils.session import (
-    STATUS_FAILED, STATUS_STAGED, SessionError, SessionStore, finalize_session, rel,
+    PARTICIPANT_META_FILE, STATUS_FAILED, STATUS_STAGED, SessionError, SessionStore,
+    finalize_session, load_participant_meta, rel, save_participant_meta,
 )
 from utils.video_processing import (
     SegmentMeta, SegmentRecorder, VideoError, find_class_videos, probe_video,
@@ -64,13 +66,25 @@ def preflight_videos(cfg: dict, participant_id: str) -> tuple[dict[str, Path], d
     return videos, infos, errors
 
 
-def process_participant_videos(cfg: dict, participant_id: str, session_id: str = "S001",
+def process_participant_videos(cfg: dict, participant_id: str, session_id: str | None = None,
                                estimator_factory: Callable[[], object] | None = None,
                                overwrite: bool = False, finalize: bool = True,
+                               cohort: str | None = None,
+                               condition_tag: str = "",
+                               participant_meta: dict[str, Any] | None = None,
                                log: Callable[[str], None] = print) -> VideoRunResult:
-    res = VideoRunResult(participant_id, session_id, False, "not_started")
+    sid = session_id or cfg.get("ids", {}).get("default_session", "S001")
+    res = VideoRunResult(participant_id, sid, False, "not_started")
     try:
-        store = SessionStore(cfg, participant_id, session_id)
+        store = SessionStore(cfg, participant_id, sid, cohort=cohort)
+        if participant_meta is not None:
+            save_participant_meta(cfg, participant_id, participant_meta)
+        elif load_participant_meta(cfg, participant_id) is None:
+            raw_meta_p = resolve_path(cfg, "raw_videos") / participant_id / PARTICIPANT_META_FILE
+            if raw_meta_p.exists():
+                save_participant_meta(
+                    cfg, participant_id, json.loads(raw_meta_p.read_text(encoding="utf-8"))
+                )
     except SessionError as exc:
         res.messages.append(str(exc))
         return res
@@ -81,7 +95,7 @@ def process_participant_videos(cfg: dict, participant_id: str, session_id: str =
         res.messages.extend(errors)
         return res
     try:
-        store.create(SOURCE_VIDEO, overwrite=overwrite, extra={
+        store.create(SOURCE_VIDEO, overwrite=overwrite, cohort=store.cohort, extra={
             "source_files": {cls: {"path": rel(p), "fps": infos[cls].fps,
                                    "frame_count": infos[cls].frame_count,
                                    "duration_seconds": round(infos[cls].duration_seconds, 3),
@@ -96,18 +110,21 @@ def process_participant_videos(cfg: dict, participant_id: str, session_id: str =
     factory = estimator_factory or default_estimator_factory(cfg)
     cal_s = float(cfg["durations"]["calibration_seconds"])
     fps_target = float(cfg["processing"]["target_fps"])
+    warn_ratio = float(cfg.get("video", {}).get("decode_warning_ratio", 0.95))
     try:
         for cls in CLASSES:
             path = videos[cls]
-            log(f"[{participant_id}/{session_id}] memproses {path.name} ...")
-            seg = f"video_{cls}"
-            sample_meta = SegmentMeta(participant_id, session_id, cls, PHASE_SAMPLE,
-                                      SOURCE_VIDEO, path.name, seg)
+            log(f"[{participant_id}/{sid}] memproses {path.name} ...")
+            seg = f"video_{cls}" if not condition_tag else f"video_{cls}_{condition_tag}"
+            sample_meta = SegmentMeta(participant_id, sid, cls, PHASE_SAMPLE,
+                                      SOURCE_VIDEO, path.name, seg,
+                                      cohort=store.cohort, condition_tag=condition_tag)
             routes = []
             recorders = []
             if cls == "tegak":
-                cal_rec = SegmentRecorder(cfg, SegmentMeta(participant_id, session_id, "", PHASE_CALIBRATION,
-                                                           SOURCE_VIDEO, path.name, seg), factory())
+                cal_rec = SegmentRecorder(cfg, SegmentMeta(participant_id, sid, "", PHASE_CALIBRATION,
+                                                           SOURCE_VIDEO, path.name, seg,
+                                                           cohort=store.cohort, condition_tag=condition_tag), factory())
                 recorders.append(cal_rec)
                 routes.append((0.0, cal_s, cal_rec))
                 start = cal_s
@@ -128,7 +145,7 @@ def process_participant_videos(cfg: dict, participant_id: str, session_id: str =
                 # tetapi rentang frame-nya terpisah; pengecekan kebocoran memakai (segmen, frame_index).
                 cal_df = cal_rec.to_dataframe()
                 cal_stats = segment_stats(cal_df, cal_rec.n_read, cal_rec.n_read / fps)
-                result = store.save_calibration(cal_df, cal_stats, seg, path.name)
+                result = store.save_calibration(cal_df, cal_stats, seg, path.name, condition_tag=condition_tag)
                 log(f"  kalibrasi: {result.status}, valid {result.n_valid}/{result.n_processed}")
                 if not result.passed:
                     res.messages.append("Kalibrasi gagal: " + "; ".join(result.reasons))
@@ -137,10 +154,10 @@ def process_participant_videos(cfg: dict, participant_id: str, session_id: str =
             df = rec.to_dataframe()
             stats = segment_stats(df, rec.n_read, sample_dur)
             stats["target_duration_seconds"] = round(sample_dur, 3)  # mode video: seluruh sisa video
-            store.save_class(cls, df, stats, seg, path.name)
+            store.save_class(cls, df, stats, seg, path.name, condition_tag=condition_tag)
             log(f"  {cls}: valid {stats['frames_valid']}/{stats['frames_processed']} "
                 f"(dibaca {stats['frames_read']}, durasi {stats['actual_duration_seconds']}s)")
-            if info["frames_decoded"] < 0.95 * infos[cls].frame_count:
+            if info["frames_decoded"] < warn_ratio * infos[cls].frame_count:
                 res.messages.append(f"Peringatan: {path.name} hanya terbaca {info['frames_decoded']} dari "
                                     f"{infos[cls].frame_count} frame (metadata).")
     except (VideoError, SessionError) as exc:
@@ -155,11 +172,24 @@ def process_participant_videos(cfg: dict, participant_id: str, session_id: str =
         res.ok = True
         res.messages.append("Sesi tersimpan di staging (belum difinalisasi).")
         return res
-    ok, rep, md = finalize_session(cfg, participant_id, session_id)
+    ok, rep, md = finalize_session(cfg, participant_id, sid)
     res.ok = ok
     res.status = store.load()["status"]
     res.report_path = rel(md)
     res.messages.extend(f"[{i.severity}] {i.message}" for i in rep.issues)
+    if ok and bool(cfg.get("delete_raw_video_after_extract", cfg.get("privacy", {}).get("delete_raw_video_after_extract", True))):
+        removed_videos = []
+        for p in videos.values():
+            if p.exists():
+                removed_videos.append(p.name)
+                p.unlink()
+        pdir = resolve_path(cfg, "raw_videos") / participant_id
+        if pdir.exists() and not any(pdir.iterdir()):
+            pdir.rmdir()
+        if removed_videos:
+            store.load()
+            store.event("raw_videos_deleted", ",".join(sorted(removed_videos)))
+            store.save()
     return res
 
 

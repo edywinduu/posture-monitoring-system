@@ -66,6 +66,10 @@ def cfg(tmp_path):
             "participants_out": str(d / "processed_csv" / "participants"),
             "dataset_raw": str(d / "processed_csv" / "dataset_features_raw.csv"),
             "dataset_calibrated": str(d / "processed_csv" / "dataset_features_calibrated.csv"),
+            "dataset_raw_dev": str(d / "processed_csv" / "dataset_features_raw_dev.csv"),
+            "dataset_raw_holdout": str(d / "processed_csv" / "dataset_features_raw_holdout.csv"),
+            "dataset_calibrated_dev": str(d / "processed_csv" / "dataset_features_calibrated_dev.csv"),
+            "dataset_calibrated_holdout": str(d / "processed_csv" / "dataset_features_calibrated_holdout.csv"),
             "manifests": str(d / "manifests" / "sessions"),
             "logs": str(tmp_path / "results" / "logs"),
             "validation_reports": str(tmp_path / "results" / "validation_reports"),
@@ -74,6 +78,7 @@ def cfg(tmp_path):
         "processing": {"target_fps": 10.0},
         "calibration": {"min_valid_frames": 10},
         "validation": {"min_valid_frames_per_class": 10},
+        "delete_raw_video_after_extract": False,
     })
 
 
@@ -94,8 +99,11 @@ def write_synthetic_video(path: Path, seconds: float, fps: int = 10, size=(320, 
 def make_videos(cfg):
     """Membuat empat video sintetis untuk satu partisipan."""
     from utils.config import resolve_path
+    from utils.session import ensure_default_participant_meta
 
-    def _make(pid="P901", tegak_s=6.0, other_s=3.0, skip=()):
+    def _make(pid="P901", tegak_s=6.0, other_s=3.0, skip=(), with_consent=True):
+        if with_consent:
+            ensure_default_participant_meta(cfg, pid, consent_given=True)
         pdir = resolve_path(cfg, "raw_videos") / pid
         for cls in ("tegak", "kepala_maju", "membungkuk", "miring"):
             if cls in skip:

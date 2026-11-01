@@ -21,7 +21,7 @@ import pandas as pd
 from utils.schema import (
     CAL_DATASET_COLUMNS, CAL_FEATURE_COLUMNS, CLASSES, EAR_FEATURES, FEATURE_NAMES,
     METADATA_COLUMNS, PHASE_CALIBRATION, PHASE_SAMPLE, RAW_DATASET_COLUMNS,
-    RAW_FEATURE_COLUMNS, SOURCE_VIDEO, SOURCE_WEBCAM, UNIQUE_FRAME_KEY,
+    RAW_FEATURE_COLUMNS, SOURCE_VIDEO, SOURCE_WEBCAM, UNIQUE_FRAME_KEY, VALID_COHORTS,
 )
 
 
@@ -178,7 +178,9 @@ def check_ids(df: pd.DataFrame, cfg: dict, rep: ValidationReport, name: str) -> 
             rep.error("bad_id_format", f"{name}: format {col} tidak sesuai pola {pat.pattern}: {ex}")
 
 
-def check_labels(df: pd.DataFrame, rep: ValidationReport, name: str, labeled: bool = True) -> None:
+def check_labels(
+    df: pd.DataFrame, rep: ValidationReport, name: str, labeled: bool = True, cfg: dict | None = None
+) -> None:
     if "label" not in df.columns:
         return
     if labeled:
@@ -196,6 +198,89 @@ def check_labels(df: pd.DataFrame, rep: ValidationReport, name: str, labeled: bo
         badm = ~df["source_mode"].isin([SOURCE_WEBCAM, SOURCE_VIDEO])
         if badm.any():
             rep.error("bad_source_mode", f"{name}: source_mode tidak valid ({int(badm.sum())} baris)")
+    if "cohort" in df.columns and len(df):
+        allowed_cohorts = list((cfg or {}).get("cohorts", {}).get("allowed", VALID_COHORTS))
+        badc = ~df["cohort"].astype(str).isin(allowed_cohorts)
+        if badc.any():
+            bad_vals = sorted(df.loc[badc, "cohort"].astype(str).unique())[:5]
+            rep.error("invalid_cohort", f"{name}: nilai cohort tidak valid {bad_vals} (diizinkan: {allowed_cohorts})")
+    if "condition_tag" in df.columns and len(df) and cfg is not None and "condition_tags" in cfg:
+        allowed_tags = list(cfg["condition_tags"])
+        badt = ~df["condition_tag"].astype(str).isin(allowed_tags)
+        if badt.any():
+            bad_vals = sorted(df.loc[badt, "condition_tag"].astype(str).unique())[:5]
+            rep.error(
+                "invalid_condition_tag",
+                f"{name}: condition_tag tidak dikenal {bad_vals} (diizinkan: {allowed_tags})",
+            )
+
+
+def check_cohort_disjoint(
+    df: pd.DataFrame, rep: ValidationReport, name: str, other_df: pd.DataFrame | None = None
+) -> None:
+    """Memastikan kohort dev dan holdout saling lepas per participant_id."""
+    frames = [d for d in (df, other_df) if d is not None and len(d) and "cohort" in d.columns and "participant_id" in d.columns]
+    if not frames:
+        return
+    combined = pd.concat(frames, ignore_index=True)
+    dev_pids = set(combined.loc[combined["cohort"] == "dev", "participant_id"].astype(str))
+    hold_pids = set(combined.loc[combined["cohort"] == "holdout", "participant_id"].astype(str))
+    overlap = sorted(dev_pids & hold_pids)
+    if overlap:
+        rep.error(
+            "cohort_overlap",
+            f"{name}: participant_id muncul di kohort dev sekaligus holdout: {overlap}",
+            "Satu participant_id wajib hanya berada di satu kohort (dev atau holdout).",
+        )
+
+
+def check_participant_class_completeness(
+    df: pd.DataFrame,
+    cfg: dict,
+    rep: ValidationReport,
+    name: str,
+    manifests: dict[tuple[str, str], dict] | None = None,
+) -> None:
+    """Memastikan tiap partisipan memiliki 4 kelas lengkap dengan rasio & jumlah frame valid >= ambang."""
+    if not len(df) or "participant_id" not in df.columns or "label" not in df.columns:
+        return
+    min_frames = int(cfg["validation"]["min_valid_frames_per_class"])
+    min_ratio = float(cfg["validation"]["min_valid_ratio_per_class"])
+    for pid, g in df.groupby("participant_id"):
+        missing = [c for c in CLASSES if c not in set(g["label"])]
+        if missing:
+            rep.error(
+                "class_missing_in_dataset",
+                f"{name}: partisipan {pid} tidak memiliki 4 kelas lengkap (hilang: {missing})",
+            )
+        for cls in CLASSES:
+            sub = g[g["label"] == cls]
+            if not len(sub):
+                continue
+            n_valid = int((pd.to_numeric(sub["is_valid_frame"], errors="coerce") == 1).sum())
+            ratio_df = n_valid / len(sub)
+            if n_valid < min_frames:
+                rep.error(
+                    "too_few_frames",
+                    f"{name}: {pid} kelas '{cls}' memiliki {n_valid} frame valid < minimum {min_frames}",
+                )
+            if ratio_df < min_ratio:
+                rep.error(
+                    "low_valid_ratio",
+                    f"{name}: {pid} kelas '{cls}' rasio frame valid {ratio_df:.2f} < minimum {min_ratio:.2f}",
+                )
+    if manifests:
+        for (pid, sid), m in manifests.items():
+            if m.get("status") != "finalized":
+                continue
+            for cls in CLASSES:
+                cinfo = m.get("classes", {}).get(cls, {})
+                if "valid_ratio" in cinfo and float(cinfo["valid_ratio"]) < min_ratio:
+                    rep.error(
+                        "low_valid_ratio",
+                        f"{name}: manifest {pid}/{sid} kelas '{cls}' memiliki rasio valid "
+                        f"{float(cinfo['valid_ratio']):.2f} < minimum {min_ratio:.2f}",
+                    )
 
 
 def check_duplicates(df: pd.DataFrame, rep: ValidationReport, name: str) -> None:
@@ -298,7 +383,8 @@ def check_labeled_frame_table(df: pd.DataFrame, cfg: dict, rep: ValidationReport
         return False
     check_dtypes(df, rep, name)
     check_ids(df, cfg, rep, name)
-    check_labels(df, rep, name, labeled=True)
+    check_labels(df, rep, name, labeled=True, cfg=cfg)
+    check_cohort_disjoint(df, rep, name)
     check_duplicates(df, rep, name)
     check_timestamps(df, cfg, rep, name)
     check_feature_policy(df, cfg, rep, name, prefix=f"{kind}_")
@@ -317,7 +403,8 @@ def check_raw_cal_relation(raw: pd.DataFrame, cal: pd.DataFrame, rep: Validation
                   f"{name}: sample_id raw vs calibrated berbeda (hanya raw: {len(rs - cs)}, hanya cal: {len(cs - rs)})",
                   "Finalisasi ulang sesi terkait.")
         return
-    a = raw.set_index("sample_id")[METADATA_COLUMNS[:2] + METADATA_COLUMNS[3:]]
+    meta_cols = [c for c in METADATA_COLUMNS if c != "sample_id"]
+    a = raw.set_index("sample_id")[meta_cols]
     b = cal.set_index("sample_id").loc[a.index, a.columns]
     diff = ~((a.astype(str) == b.astype(str)).all(axis=1))
     if diff.any():
@@ -325,7 +412,26 @@ def check_raw_cal_relation(raw: pd.DataFrame, cal: pd.DataFrame, rep: Validation
 
 
 def class_balance_tables(df: pd.DataFrame, cfg: dict, rep: ValidationReport) -> None:
-    """Ringkasan frame/sesi/partisipan per kelas dan peringatan ketidakseimbangan."""
+    """Ringkasan frame/sesi/partisipan per kelas, per kohort, dan peringatan ketidakseimbangan."""
+    if "cohort" in df.columns:
+        allowed_cohorts = list(cfg.get("cohorts", {}).get("allowed", VALID_COHORTS))
+        cohort_rows = []
+        per_cohort_pids: dict[str, int] = {}
+        for coh in allowed_cohorts:
+            sub = df[df["cohort"] == coh] if len(df) else df
+            n_pids = int(sub["participant_id"].nunique()) if len(sub) else 0
+            n_sess = int(len(sub[["participant_id", "session_id"]].drop_duplicates())) if len(sub) else 0
+            per_cohort_pids[coh] = n_pids
+            cohort_rows.append({
+                "cohort": coh,
+                "participants": n_pids,
+                "sessions": n_sess,
+                "frames": int(len(sub)),
+            })
+        rep.summary["partisipan_dev"] = per_cohort_pids.get("dev", 0)
+        rep.summary["partisipan_holdout"] = per_cohort_pids.get("holdout", 0)
+        rep.summary["partisipan_per_kohort"] = per_cohort_pids
+        rep.tables["Ringkasan per kohort"] = pd.DataFrame(cohort_rows).set_index("cohort")
     if not len(df):
         return
     frames = (df.groupby(["participant_id", "session_id", "label"]).size()
@@ -369,30 +475,67 @@ METHOD_NOTES = [
 # Validasi dataset final gabungan
 # ----------------------------------------------------------------------------
 def validate_final_dataset(cfg: dict) -> ValidationReport:
-    """Memvalidasi dataset_features_raw.csv & dataset_features_calibrated.csv."""
+    """Memvalidasi dataset_features_raw*.csv & dataset_features_calibrated*.csv."""
     # Impor lokal untuk menghindari impor melingkar (session -> validation).
     from utils.calibration import CalibrationResult, apply_calibration
     from utils.config import resolve_path
     from utils.schema import read_csv_typed
     from utils.session import (CAL_OUT, CALIB_FILE, CALIB_REF_FILE, RAW_OUT, STATUS_FINALIZED,
-                               list_manifests)
+                               _check_consent_and_meta, dataset_paths, list_manifests)
 
     rep = ValidationReport("Laporan validasi dataset final")
-    rp, cp = resolve_path(cfg, "dataset_raw"), resolve_path(cfg, "dataset_calibrated")
-    for p in (rp, cp):
-        if not p.exists():
-            rep.error("dataset_missing", f"File dataset tidak ditemukan: {p.name}",
-                      "Finalisasi minimal satu sesi atau jalankan: python src/03_validate_dataset.py --rebuild")
-    if not rep.passed:
+    dpaths = dataset_paths(cfg)
+    rp, cp = dpaths["raw_all"], dpaths["cal_all"]
+    has_all = rp.exists() and cp.exists()
+    has_cohort = (
+        dpaths["raw_dev"].exists()
+        and dpaths["cal_dev"].exists()
+        and dpaths["raw_holdout"].exists()
+        and dpaths["cal_holdout"].exists()
+    )
+    if not has_all and not has_cohort:
+        for p in (rp, cp):
+            if not p.exists():
+                rep.error("dataset_missing", f"File dataset tidak ditemukan: {p.name}",
+                          "Finalisasi minimal satu sesi atau jalankan: python src/03_validate_dataset.py --rebuild")
         return rep
-    raw, cal = read_csv_typed(rp), read_csv_typed(cp)
-    ok_r = check_labeled_frame_table(raw, cfg, rep, rp.name, "raw")
-    ok_c = check_labeled_frame_table(cal, cfg, rep, cp.name, "cal")
-    if ok_r and ok_c:
-        check_raw_cal_relation(raw, cal, rep, "raw vs calibrated")
+
+    cohort_dfs: dict[str, pd.DataFrame] = {}
+    if has_cohort:
+        for coh in VALID_COHORTS:
+            r_coh_p, c_coh_p = dpaths[f"raw_{coh}"], dpaths[f"cal_{coh}"]
+            r_coh, c_coh = read_csv_typed(r_coh_p), read_csv_typed(c_coh_p)
+            cohort_dfs[f"raw_{coh}"] = r_coh
+            cohort_dfs[f"cal_{coh}"] = c_coh
+            ok_rc = check_labeled_frame_table(r_coh, cfg, rep, r_coh_p.name, "raw")
+            ok_cc = check_labeled_frame_table(c_coh, cfg, rep, c_coh_p.name, "cal")
+            if ok_rc and ok_cc:
+                check_raw_cal_relation(r_coh, c_coh, rep, f"raw vs calibrated ({coh})")
+            if len(r_coh) and (r_coh["cohort"] != coh).any():
+                rep.error("cohort_mismatch", f"{r_coh_p.name}: berisi baris dengan cohort != '{coh}'")
+        check_cohort_disjoint(
+            cohort_dfs["raw_dev"], rep, "dev vs holdout", other_df=cohort_dfs["raw_holdout"]
+        )
+
+    if has_all:
+        raw, cal = read_csv_typed(rp), read_csv_typed(cp)
+        ok_r = check_labeled_frame_table(raw, cfg, rep, rp.name, "raw")
+        ok_c = check_labeled_frame_table(cal, cfg, rep, cp.name, "cal")
+        if ok_r and ok_c:
+            check_raw_cal_relation(raw, cal, rep, "raw vs calibrated")
+    else:
+        raw = pd.concat([cohort_dfs["raw_dev"], cohort_dfs["raw_holdout"]], ignore_index=True)
+        cal = pd.concat([cohort_dfs["cal_dev"], cohort_dfs["cal_holdout"]], ignore_index=True)
+        ok_r = ok_c = not rep.errors
+
+    n_dev = int(raw.loc[raw["cohort"] == "dev", "participant_id"].nunique()) if ok_r and len(raw) else 0
+    n_hold = int(raw.loc[raw["cohort"] == "holdout", "participant_id"].nunique()) if ok_r and len(raw) else 0
     rep.summary.update({
         "baris_raw": len(raw), "baris_calibrated": len(cal),
         "partisipan": int(raw["participant_id"].nunique()) if ok_r and len(raw) else 0,
+        "partisipan_dev": n_dev,
+        "partisipan_holdout": n_hold,
+        "partisipan_per_kohort": {"dev": n_dev, "holdout": n_hold},
         "sesi": int(len(raw[["participant_id", "session_id"]].drop_duplicates())) if ok_r and len(raw) else 0,
     })
     if not (ok_r and ok_c):
@@ -401,8 +544,14 @@ def validate_final_dataset(cfg: dict) -> ValidationReport:
         rep.warning("dataset_empty", "Dataset final kosong (belum ada sesi final).")
 
     manifests = {(m["participant_id"], m["session_id"]): m for m in list_manifests(cfg)}
+    # Periksa saling lepas kohort antar manifest
+    m_dev_pids = {m["participant_id"] for m in manifests.values() if m.get("cohort", "dev") == "dev"}
+    m_hold_pids = {m["participant_id"] for m in manifests.values() if m.get("cohort", "dev") == "holdout"}
+    if m_dev_pids & m_hold_pids:
+        rep.error("cohort_overlap", f"Manifest memiliki participant_id di dev sekaligus holdout: {sorted(m_dev_pids & m_hold_pids)}")
+
     finalized = {k for k, m in manifests.items() if m.get("status") == STATUS_FINALIZED}
-    in_data = set(map(tuple, raw[["participant_id", "session_id"]].drop_duplicates().to_numpy()))
+    in_data = set(map(tuple, raw[["participant_id", "session_id"]].drop_duplicates().to_numpy())) if len(raw) else set()
     for k in sorted(in_data - finalized):
         st = manifests.get(k, {}).get("status", "tanpa manifest")
         rep.error("non_final_session_in_dataset", f"Sesi {k[0]}/{k[1]} ada di dataset tetapi berstatus '{st}'.",
@@ -411,11 +560,16 @@ def validate_final_dataset(cfg: dict) -> ValidationReport:
         rep.error("final_session_missing", f"Sesi final {k[0]}/{k[1]} tidak ada di dataset gabungan.",
                   "Bangun ulang dataset: python src/03_validate_dataset.py --rebuild")
 
+    check_participant_class_completeness(raw, cfg, rep, rp.name, manifests=manifests)
+
+    for pid in sorted(set(raw["participant_id"].unique()) if len(raw) else set()):
+        _check_consent_and_meta(cfg, str(pid), rep)
+
     cal_s = float(cfg["durations"]["calibration_seconds"])
     cal_by_id = cal.set_index("sample_id")
     for (pid, sid), g in raw.groupby(["participant_id", "session_id"]):
         missing = [c for c in CLASSES if c not in set(g["label"])]
-        if missing:
+        if missing and not rep.has_code("class_missing_in_dataset"):
             rep.error("class_missing_in_dataset", f"{pid}/{sid}: kelas hilang {missing}")
         out = resolve_path(cfg, "participants_out") / pid / sid
         refp = out / CALIB_REF_FILE

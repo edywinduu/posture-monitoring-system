@@ -7,19 +7,24 @@
 # =============================================================================
 
 versions:
-  schema_version: "1.0.0"       # versi skema kolom CSV
+  schema_version: "1.1.0"       # versi skema kolom CSV (1.0.0 → 1.1.0: +cohort, +condition_tag)
   feature_version: "1.0.0"      # versi rumus fitur mentah (utils/geometry.py)
   calibration_version: "1.0.0"  # versi rumus kalibrasi (utils/calibration.py)
 
-classes:                        # urutan juga menjadi urutan perekaman webcam
+classes:                        # daftar kelas postur penelitian
   - tegak
   - kepala_maju
   - membungkuk
   - miring
 
+cohorts:
+  allowed: ["dev", "holdout"]
+  default: "dev"
+
 ids:
   participant_pattern: "^P[0-9]{3}$"   # contoh: P001 (pseudonim, BUKAN nama)
   session_pattern: "^S[0-9]{3}$"       # contoh: S001
+  default_session: "S001"
 
 paths:
   raw_videos: data/raw_videos
@@ -28,6 +33,10 @@ paths:
   participants_out: data/processed_csv/participants
   dataset_raw: data/processed_csv/dataset_features_raw.csv
   dataset_calibrated: data/processed_csv/dataset_features_calibrated.csv
+  dataset_raw_dev: data/processed_csv/dataset_features_raw_dev.csv
+  dataset_raw_holdout: data/processed_csv/dataset_features_raw_holdout.csv
+  dataset_calibrated_dev: data/processed_csv/dataset_features_calibrated_dev.csv
+  dataset_calibrated_holdout: data/processed_csv/dataset_features_calibrated_holdout.csv
   manifests: data/manifests/sessions
   logs: results/logs
   validation_reports: results/validation_reports
@@ -66,15 +75,21 @@ webcam:
   frame_height: 720
   mirror_display: true     # hanya tampilan; fitur dihitung dari frame asli
   countdown_seconds: 3
+  randomize_class_order: true
+  class_order_seed: 42     # seed dasar pengacakan urutan kelas di Mode A
 
 video:
   # Ekstensi yang dicari untuk <kelas><ekstensi> di data/raw_videos/<PID>/
   extensions: [".mp4", ".avi", ".mov", ".mkv"]
+  min_fps: 1.0
+  max_fps: 240.0
+  decode_warning_ratio: 0.95
 
 durations:
   calibration_seconds: 30.0
   class_target_seconds: 40.0   # durasi target rekaman per kelas (webcam)
   class_min_seconds: 30.0      # durasi minimum sampel per kelas (webcam & video)
+  tolerance_seconds: 0.05      # toleransi pembulatan durasi segmen
 
 calibration:
   min_valid_frames: 150        # minimal frame kalibrasi valid
@@ -94,3 +109,34 @@ validation:
   # Peringatan jika rasio jumlah frame kelas terbanyak / tersedikit melebihi ini
   imbalance_warning_ratio: 1.5
   max_timestamp_seconds: 3600.0
+
+# Daftar nilai condition_tag yang diizinkan (string kosong = default, tanpa kondisi khusus).
+condition_tags:
+  - ""
+  - jarak_dekat
+  - jarak_sedang
+  - jarak_jauh
+  - cahaya_normal
+  - cahaya_redup
+
+# Metadata ergonomis partisipan tanpa PII & gerbang persetujuan (consent gate).
+participant_meta:
+  filename: "participant_meta.json"
+  require_consent: true
+  tinggi_layar_options: ["rendah", "sejajar", "tinggi"]
+  defaults:
+    jenis_kursi: "kursi_kerja"
+    tinggi_layar_relatif: "sejajar"
+    posisi_duduk: "meja_kerja"
+    model_laptop: "laptop_standar"
+
+# Opsi privasi: hapus raw video otomatis setelah ekstraksi & finalisasi berhasil.
+delete_raw_video_after_extract: true
+
+# Privasi & retensi data.
+privacy:
+  # Jika true, empat video di data/raw_videos/<PID>/ dihapus otomatis setelah
+  # Mode B selesai difinalisasi. Hanya koordinat/fitur numerik yang bertahan.
+  delete_raw_video_after_extract: true
+  # Jika true, folder data/staging/<PID>/<SID>/ dihapus setelah finalisasi berhasil.
+  delete_staging_after_finalize: true
