@@ -16,11 +16,13 @@ data/staging/*
 data/csv/
 
 # Dataset gabungan otomatis diabaikan (dibuat ulang dengan script --rebuild),
-# sedangkan CSV & referensi kalibrasi final per partisipan di
+# sedangkan CSV fitur & referensi kalibrasi final per partisipan di
 # data/processed_csv/participants/ dan manifest sesi di data/manifests/sessions/
 # DILACAK Git untuk kolaborasi tim.
-data/processed_csv/dataset_features_raw.csv
-data/processed_csv/dataset_features_calibrated.csv
+# Frame kalibrasi mentah (calibration_frames.csv) dilarang masuk Git; cukup
+# calibration_reference.json yang dilacak.
+data/processed_csv/dataset_features_*.csv
+data/processed_csv/participants/*/*/calibration_frames.csv
 
 # Model biner & artefak pelatihan
 models/*

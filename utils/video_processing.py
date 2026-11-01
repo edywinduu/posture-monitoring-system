@@ -19,7 +19,7 @@ import pandas as pd
 from utils.geometry import compute_features_cfg
 from utils.schema import (
     CLASSES, DIAGNOSTIC_COLUMNS, FEATURE_NAMES, LANDMARK_NAMES, PHASE_CALIBRATION,
-    PHASE_SAMPLE, SOURCE_VIDEO, make_sample_id,
+    PHASE_SAMPLE, SOURCE_VIDEO, VALID_COHORTS, make_sample_id,
 )
 
 EstimatorFactory = Callable[[], object]
@@ -71,6 +71,8 @@ class SegmentMeta:
     source_mode: str        # webcam | video
     source_video: str       # nama file (video) atau ""
     source_segment: str     # mis. "video_tegak", "webcam_kepala_maju_t2"
+    cohort: str = "dev"
+    condition_tag: str = ""
 
 
 class SegmentRecorder:
@@ -81,6 +83,14 @@ class SegmentRecorder:
             raise ValueError(f"Label tidak valid: {meta.label!r}")
         if meta.phase == PHASE_CALIBRATION and meta.label:
             raise ValueError("Segmen kalibrasi tidak boleh memiliki label kelas")
+        allowed_cohorts = tuple(cfg.get("cohorts", {}).get("allowed", VALID_COHORTS))
+        if meta.cohort not in allowed_cohorts:
+            raise ValueError(f"Cohort tidak valid: {meta.cohort!r} (diizinkan: {allowed_cohorts})")
+        allowed_tags = cfg.get("condition_tags")
+        if allowed_tags is not None and meta.condition_tag not in allowed_tags:
+            raise ValueError(
+                f"condition_tag tidak valid: {meta.condition_tag!r} (diizinkan: {list(allowed_tags)})"
+            )
         self.cfg = cfg
         self.meta = meta
         self.estimator = estimator
@@ -109,6 +119,7 @@ class SegmentRecorder:
         row = {
             "participant_id": m.participant_id,
             "session_id": m.session_id,
+            "cohort": m.cohort,
             "sample_id": make_sample_id(m.participant_id, m.session_id, label_for_id,
                                         m.source_segment, frame_index),
             "label": m.label,
@@ -118,6 +129,7 @@ class SegmentRecorder:
             "source_mode": m.source_mode,
             "source_video": m.source_video,
             "source_segment": m.source_segment,
+            "condition_tag": m.condition_tag,
             "frame_width": int(w),
             "frame_height": int(h),
             "schema_version": self._versions[0],

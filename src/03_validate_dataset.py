@@ -84,13 +84,14 @@ def _print_sessions(cfg: dict) -> int:
     if not manifests:
         print("Belum ada manifest sesi di data/manifests/sessions/.")
         return 0
-    print(f"{'PARTICIPANT':<12} {'SESSION':<9} {'MODE':<8} {'STATUS':<18} {'CALIB':<10} {'UPDATED_AT'}")
-    print("-" * 78)
+    print(f"{'PARTICIPANT':<12} {'SESSION':<9} {'COHORT':<9} {'MODE':<8} {'STATUS':<18} {'CALIB':<10} {'UPDATED_AT'}")
+    print("-" * 88)
     for m in manifests:
         cal_st = m.get("calibration", {}).get("status", "-")
         print(
             f"{m.get('participant_id', '-'):<12} "
             f"{m.get('session_id', '-'):<9} "
+            f"{m.get('cohort', 'dev'):<9} "
             f"{m.get('source_mode', '-'):<8} "
             f"{m.get('status', '-'):<18} "
             f"{cal_st:<10} "
@@ -153,7 +154,8 @@ def main(argv: list[str] | None = None) -> int:
             info = rebuild_combined(cfg)
             print(
                 f"Rebuild selesai: {len(info['sessions'])} sesi final "
-                f"({info['rows_raw']} baris raw, {info['rows_calibrated']} baris calibrated)."
+                f"({info['rows_raw']} baris raw [dev={info.get('rows_raw_dev', 0)}, holdout={info.get('rows_raw_holdout', 0)}], "
+                f"{info['rows_calibrated']} baris calibrated [dev={info.get('rows_calibrated_dev', 0)}, holdout={info.get('rows_calibrated_holdout', 0)}])."
             )
 
         rep = validate_final_dataset(cfg)

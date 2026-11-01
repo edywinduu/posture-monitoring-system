@@ -26,6 +26,29 @@ class ConfigError(ValueError):
     """Konfigurasi tidak lengkap atau tidak valid."""
 
 
+def _sync_privacy_flags(cfg: dict[str, Any], updates: dict[str, Any] | None = None) -> None:
+    """Menjaga konsistensi delete_raw_video_after_extract antara level root dan privacy."""
+    priv = cfg.setdefault("privacy", {})
+    if updates:
+        if "delete_raw_video_after_extract" in updates:
+            val = bool(updates["delete_raw_video_after_extract"])
+            cfg["delete_raw_video_after_extract"] = val
+            priv["delete_raw_video_after_extract"] = val
+        elif "privacy" in updates and isinstance(updates["privacy"], dict):
+            if "delete_raw_video_after_extract" in updates["privacy"]:
+                val = bool(updates["privacy"]["delete_raw_video_after_extract"])
+                cfg["delete_raw_video_after_extract"] = val
+                priv["delete_raw_video_after_extract"] = val
+    if "delete_raw_video_after_extract" in cfg and "delete_raw_video_after_extract" not in priv:
+        priv["delete_raw_video_after_extract"] = bool(cfg["delete_raw_video_after_extract"])
+    elif "delete_raw_video_after_extract" in priv and "delete_raw_video_after_extract" not in cfg:
+        cfg["delete_raw_video_after_extract"] = bool(priv["delete_raw_video_after_extract"])
+    else:
+        cfg.setdefault("delete_raw_video_after_extract", True)
+        priv.setdefault("delete_raw_video_after_extract", bool(cfg["delete_raw_video_after_extract"]))
+    priv.setdefault("delete_staging_after_finalize", True)
+
+
 def load_config(path: str | Path | None = None) -> dict[str, Any]:
     """Memuat dan memvalidasi konfigurasi YAML.
 
@@ -48,6 +71,20 @@ def load_config(path: str | Path | None = None) -> dict[str, Any]:
         )
     if cfg["durations"]["class_min_seconds"] > cfg["durations"]["class_target_seconds"]:
         raise ConfigError("class_min_seconds tidak boleh > class_target_seconds")
+    cfg.setdefault("cohorts", {"allowed": ["dev", "holdout"], "default": "dev"})
+    cfg.setdefault("condition_tags", ["", "jarak_dekat", "jarak_sedang", "jarak_jauh", "cahaya_normal", "cahaya_redup"])
+    cfg.setdefault("participant_meta", {
+        "filename": "participant_meta.json",
+        "require_consent": True,
+        "tinggi_layar_options": ["rendah", "sejajar", "tinggi"],
+        "defaults": {
+            "jenis_kursi": "kursi_kerja",
+            "tinggi_layar_relatif": "sejajar",
+            "posisi_duduk": "meja_kerja",
+            "model_laptop": "laptop_standar",
+        },
+    })
+    _sync_privacy_flags(cfg)
     cfg["_config_path"] = str(cfg_path)
     cfg["_config_sha256"] = hashlib.sha256(raw).hexdigest()
     return cfg
@@ -65,6 +102,7 @@ def override(cfg: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]:
                 dst[k] = v
 
     _merge(new, updates)
+    _sync_privacy_flags(new, updates)
     return new
 
 
