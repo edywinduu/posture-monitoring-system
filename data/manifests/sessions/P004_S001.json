@@ -1,0 +1,222 @@
+{
+  "manifest_version": "1.0.0",
+  "participant_id": "P004",
+  "session_id": "S001",
+  "source_mode": "webcam",
+  "status": "validation_failed",
+  "created_at": "2026-11-11T23:26:04+08:00",
+  "updated_at": "2026-11-11T23:26:05+08:00",
+  "finalized_at": null,
+  "code_version": {
+    "git_commit": "a6c539b33e5cd981838798acb8851c201cdb5a9c",
+    "git_dirty": true
+  },
+  "mediapipe_version": "1.1.1",
+  "mediapipe_model": "models/mediapipe/pose_landmarker_full.task",
+  "config_path": "config/settings.yaml",
+  "config_sha256": "5ca3e0d6f4215eaf6b996a0ee1b843535e39ae87a8fca8f2bddb8060913ee903",
+  "versions": {
+    "schema_version": "1.0.0",
+    "feature_version": "1.0.0",
+    "calibration_version": "1.0.0"
+  },
+  "settings_snapshot": {
+    "landmarks": {
+      "visibility_threshold": 0.5,
+      "require_ears": true,
+      "min_shoulder_width_px": 30.0,
+      "in_frame_margin": 0.0
+    },
+    "processing": {
+      "target_fps": 15.0,
+      "resize_width": null
+    },
+    "durations": {
+      "calibration_seconds": 30.0,
+      "class_target_seconds": 40.0,
+      "class_min_seconds": 30.0
+    },
+    "calibration": {
+      "min_valid_frames": 150,
+      "min_valid_ratio": 0.7,
+      "ratio_min_reference": 0.1,
+      "max_mad": {
+        "nose_shoulder_vdist_norm": 0.1,
+        "nose_shoulder_hoffset_norm": 0.1,
+        "ear_shoulder_width_ratio": 0.1,
+        "shoulder_angle_deg": 4.0,
+        "ear_shoulder_vdist_norm": 0.1
+      }
+    },
+    "validation": {
+      "min_valid_frames_per_class": 150,
+      "min_valid_ratio_per_class": 0.6,
+      "imbalance_warning_ratio": 1.5,
+      "max_timestamp_seconds": 3600.0
+    },
+    "mediapipe": {
+      "model_path": "models/mediapipe/pose_landmarker_full.task",
+      "num_poses": 1,
+      "min_pose_detection_confidence": 0.5,
+      "min_pose_presence_confidence": 0.5,
+      "min_tracking_confidence": 0.5
+    }
+  },
+  "source_files": {},
+  "calibration": {
+    "status": "passed",
+    "attempts": 1,
+    "target_duration_seconds": 30.0,
+    "source_segment": "webcam_calibration_t1",
+    "source_video": "",
+    "staged_file": "data/staging/P004/S001/calibration_frames.csv",
+    "reference_file": "data/staging/P004/S001/calibration_reference.json",
+    "reference": {
+      "nose_shoulder_vdist_norm": 0.5392776707431783,
+      "nose_shoulder_hoffset_norm": 0.02985853423228526,
+      "ear_shoulder_width_ratio": 0.3698553043216294,
+      "shoulder_angle_deg": -1.605622974046583,
+      "ear_shoulder_vdist_norm": 0.5800233097137628
+    },
+    "mad": {
+      "nose_shoulder_vdist_norm": 0.0058690083157695305,
+      "nose_shoulder_hoffset_norm": 0.004209437606692297,
+      "ear_shoulder_width_ratio": 0.003636909522839571,
+      "shoulder_angle_deg": 0.1322557173086074,
+      "ear_shoulder_vdist_norm": 0.002890344578450499
+    },
+    "reasons": [],
+    "frames_read": 1025,
+    "frames_processed": 451,
+    "frames_valid": 421,
+    "frames_rejected": 30,
+    "valid_ratio": 0.933481,
+    "rejection_reasons": {
+      "out_of_frame:LEFT_SHOULDER": 30
+    },
+    "actual_duration_seconds": 30.032
+  },
+  "classes": {
+    "tegak": {
+      "status": "recorded",
+      "attempts": 1,
+      "target_duration_seconds": 40.0,
+      "min_duration_seconds": 30.0,
+      "source_segment": "webcam_tegak_t1",
+      "source_video": "",
+      "staged_file": "data/staging/P004/S001/frames_tegak.csv",
+      "frames_read": 1399,
+      "frames_processed": 601,
+      "frames_valid": 601,
+      "frames_rejected": 0,
+      "valid_ratio": 1.0,
+      "rejection_reasons": {},
+      "actual_duration_seconds": 40.027
+    },
+    "kepala_maju": {
+      "status": "recorded",
+      "attempts": 1,
+      "target_duration_seconds": 40.0,
+      "min_duration_seconds": 30.0,
+      "source_segment": "webcam_kepala_maju_t1",
+      "source_video": "",
+      "staged_file": "data/staging/P004/S001/frames_kepala_maju.csv",
+      "frames_read": 1492,
+      "frames_processed": 601,
+      "frames_valid": 601,
+      "frames_rejected": 0,
+      "valid_ratio": 1.0,
+      "rejection_reasons": {},
+      "actual_duration_seconds": 40.028
+    },
+    "membungkuk": {
+      "status": "recorded",
+      "attempts": 1,
+      "target_duration_seconds": 40.0,
+      "min_duration_seconds": 30.0,
+      "source_segment": "webcam_membungkuk_t1",
+      "source_video": "",
+      "staged_file": "data/staging/P004/S001/frames_membungkuk.csv",
+      "frames_read": 1463,
+      "frames_processed": 601,
+      "frames_valid": 358,
+      "frames_rejected": 243,
+      "valid_ratio": 0.595674,
+      "rejection_reasons": {
+        "out_of_frame:LEFT_SHOULDER": 234,
+        "out_of_frame:RIGHT_SHOULDER": 242
+      },
+      "actual_duration_seconds": 40.027
+    },
+    "miring": {
+      "status": "recorded",
+      "attempts": 1,
+      "target_duration_seconds": 40.0,
+      "min_duration_seconds": 30.0,
+      "source_segment": "webcam_miring_t1",
+      "source_video": "",
+      "staged_file": "data/staging/P004/S001/frames_miring.csv",
+      "frames_read": 1406,
+      "frames_processed": 601,
+      "frames_valid": 601,
+      "frames_rejected": 0,
+      "valid_ratio": 1.0,
+      "rejection_reasons": {},
+      "actual_duration_seconds": 40.028
+    }
+  },
+  "validation": {
+    "status": "failed",
+    "report": "results/validation_reports/session_P004_S001_20261111_232605.md",
+    "checked_at": "2026-11-11T23:26:05+08:00",
+    "n_errors": 1,
+    "n_warnings": 0,
+    "errors": [
+      "Kelas 'membungkuk': rasio valid 0.60 < 0.6."
+    ]
+  },
+  "failure_reasons": [],
+  "events": [
+    {
+      "time": "2026-11-11T23:26:04+08:00",
+      "event": "created",
+      "detail": "mode=webcam, overwrite=True"
+    },
+    {
+      "time": "2026-11-11T23:26:04+08:00",
+      "event": "calibration_saved",
+      "detail": "status=passed, attempt=1"
+    },
+    {
+      "time": "2026-11-11T23:26:04+08:00",
+      "event": "class_saved",
+      "detail": "label=tegak, attempt=1, valid=601"
+    },
+    {
+      "time": "2026-11-11T23:26:04+08:00",
+      "event": "class_saved",
+      "detail": "label=kepala_maju, attempt=1, valid=601"
+    },
+    {
+      "time": "2026-11-11T23:26:04+08:00",
+      "event": "class_saved",
+      "detail": "label=membungkuk, attempt=1, valid=358"
+    },
+    {
+      "time": "2026-11-11T23:26:04+08:00",
+      "event": "class_saved",
+      "detail": "label=miring, attempt=1, valid=601"
+    },
+    {
+      "time": "2026-11-11T23:26:04+08:00",
+      "event": "status_staged",
+      "detail": ""
+    },
+    {
+      "time": "2026-11-11T23:26:05+08:00",
+      "event": "validation_failed",
+      "detail": "1 error"
+    }
+  ],
+  "web_recorder": true
+}

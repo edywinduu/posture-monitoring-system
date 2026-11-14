@@ -21,6 +21,11 @@ data/csv/
 # DILACAK Git untuk kolaborasi tim.
 data/processed_csv/dataset_features_raw.csv
 data/processed_csv/dataset_features_calibrated.csv
+data/processed_csv/dataset_features_*_dev.csv
+data/processed_csv/dataset_features_*_holdout.csv
+
+# CSV hasil ekspor lokal dari aplikasi web
+web/exports/
 
 # Model biner & artefak pelatihan
 models/*

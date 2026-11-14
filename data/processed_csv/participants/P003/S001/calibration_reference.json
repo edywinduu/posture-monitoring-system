@@ -1,0 +1,42 @@
+{
+  "participant_id": "P003",
+  "session_id": "S001",
+  "source_segment": "webcam_calibration_t1",
+  "source_video": "",
+  "created_at": "2026-11-11T21:10:57+08:00",
+  "status": "passed",
+  "reasons": [],
+  "n_processed": 451,
+  "n_valid": 451,
+  "valid_ratio": 1.0,
+  "reference": {
+    "nose_shoulder_vdist_norm": 0.4161874548489999,
+    "nose_shoulder_hoffset_norm": -0.028991127781190118,
+    "ear_shoulder_width_ratio": 0.3590741611682908,
+    "shoulder_angle_deg": -2.2866246338178837,
+    "ear_shoulder_vdist_norm": 0.4965140084236048
+  },
+  "mad": {
+    "nose_shoulder_vdist_norm": 0.015350629585283715,
+    "nose_shoulder_hoffset_norm": 0.017400334979100363,
+    "ear_shoulder_width_ratio": 0.007775371462263869,
+    "shoulder_angle_deg": 0.13077068124451374,
+    "ear_shoulder_vdist_norm": 0.010671883538842741
+  },
+  "n_valid_per_feature": {
+    "nose_shoulder_vdist_norm": 451,
+    "nose_shoulder_hoffset_norm": 451,
+    "ear_shoulder_width_ratio": 451,
+    "shoulder_angle_deg": 451,
+    "ear_shoulder_vdist_norm": 451
+  },
+  "methods": {
+    "nose_shoulder_vdist_norm": "ratio",
+    "nose_shoulder_hoffset_norm": "difference",
+    "ear_shoulder_width_ratio": "ratio",
+    "shoulder_angle_deg": "difference",
+    "ear_shoulder_vdist_norm": "difference"
+  },
+  "calibration_version": "1.0.0",
+  "feature_version": "1.0.0"
+}

@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sistem Perekaman Data Postur Laptop</title>
+  <link rel="stylesheet" href="style.css?v=20261111" />
+</head>
+<body>
+  <header class="app-header">
+    <h1>Sistem Perekaman Data Postur Laptop</h1>
+  </header>
+
+  <main class="app-main">
+    <!-- 1. Identitas & Sesi (Satu Baris) -->
+    <section class="section-block">
+      <div class="identity-row">
+        <div class="form-group">
+          <label for="input-participant">Partisipan ID</label>
+          <input id="input-participant" class="form-input" type="text" value="" placeholder="P001 - P100" maxlength="8" />
+        </div>
+        <div class="form-group">
+          <label for="input-session">Sesi ID</label>
+          <input id="input-session" class="form-input" type="text" value="S001" placeholder="S001" maxlength="8" />
+        </div>
+      </div>
+      <p id="participant-validation-msg" class="validation-msg" aria-live="polite"></p>
+    </section>
+
+    <!-- 2. Tahap Rekaman Berurutan (Tab Sederhana + Satu Kalimat Deskripsi) -->
+    <section class="section-block">
+      <div id="steps-container" class="steps-tabs" role="tablist" aria-label="Tahap rekaman"></div>
+      <p id="step-active-desc" class="step-active-desc">
+        Tahap 1/5 — Duduk tegak netral dan tenang menghadap layar selama 30 detik.
+      </p>
+    </section>
+
+    <!-- 3. Kamera, Kontrol Rekaman, Timer, & Status Pengiriman -->
+    <section class="section-block">
+      <div class="viewport-wrapper">
+        <video id="webcam-video" autoplay playsinline muted width="1280" height="720"></video>
+        <canvas id="overlay-canvas" width="1280" height="720"></canvas>
+
+        <!-- Indikator kecil REC / SIAP di atas video -->
+        <div class="hud-top-right">
+          <div id="rec-indicator" class="rec-pill">
+            <span class="rec-dot"></span>
+            <span id="rec-state-text">SIAP</span>
+          </div>
+        </div>
+
+        <!-- Hitung mundur sebelum rekam -->
+        <div id="countdown-overlay" class="countdown-overlay hidden">
+          <div id="countdown-number" class="countdown-number">3</div>
+          <div id="countdown-sub" class="countdown-sub">Bersiap...</div>
+        </div>
+
+        <!-- Overlay status / error kamera -->
+        <div id="camera-overlay" class="camera-overlay hidden">
+          <p id="camera-overlay-text" class="camera-overlay-text">Menghubungkan kamera...</p>
+          <button id="btn-camera-enable" class="btn camera-overlay-btn hidden" type="button">Aktifkan Kamera</button>
+        </div>
+      </div>
+
+      <div class="controls-bar">
+        <div class="controls-buttons">
+          <button id="btn-start" class="btn btn-primary" type="button">Mulai</button>
+          <button id="btn-pause" class="btn" type="button" disabled>Jeda</button>
+          <button id="btn-stop" class="btn" type="button" disabled>Selesai</button>
+          <button id="btn-reset-step" class="btn" type="button" disabled>Ulangi Tahap</button>
+          <button id="btn-clear-all" class="btn" type="button" disabled>Reset Sesi</button>
+        </div>
+        <div id="progress-time" class="timer-display">0.0s / 30s</div>
+      </div>
+
+      <div class="send-status-row">
+        <span id="export-status" class="send-status-text"></span>
+        <button id="btn-retry-send" class="btn-link hidden" type="button">Coba lagi</button>
+        <button id="btn-download-bundle" class="btn-link hidden" type="button">Unduh CSV</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Elemen tersembunyi untuk menjaga kompatibilitas penuh ID DOM JavaScript -->
+  <div class="hidden-dom" style="display:none;" aria-hidden="true">
+    <span id="badge-camera"></span>
+    <span id="badge-mp"></span>
+    <span id="badge-server"></span>
+    <span id="badge-calib-active"></span>
+    <span id="id-validation-badge"></span>
+
+    <span id="hud-identity"></span>
+    <span id="hud-segment"></span>
+    <span id="hud-quality-status"></span>
+    <span id="hud-vis-min"></span>
+    <span id="hud-sw-px"></span>
+
+    <div id="progress-fill"></div>
+    <span id="progress-label"></span>
+
+    <div id="metric-duration"></div>
+    <div id="metric-target"></div>
+    <div id="metric-frames-valid"></div>
+    <div id="metric-valid-ratio"></div>
+    <div id="metric-total-session"></div>
+    <div id="metric-classes-done"></div>
+    <div id="metric-fps"></div>
+    <div id="metric-resolution"></div>
+
+    <button id="btn-export-main" type="button"></button>
+    <button id="btn-camera-restart" type="button"></button>
+
+    <select id="select-camera"><option value="">Default</option></select>
+    <select id="select-model">
+      <option value="full" selected>full</option>
+      <option value="lite">lite</option>
+      <option value="heavy">heavy</option>
+    </select>
+    <input id="chk-mirror" type="checkbox" checked />
+    <input id="chk-countdown" type="checkbox" checked />
+    <input id="chk-autostop" type="checkbox" checked />
+
+    <table><tbody id="tbody-features"></tbody></table>
+    <table><tbody id="tbody-landmarks"></tbody></table>
+
+    <button id="btn-download-raw" type="button"></button>
+    <button id="btn-download-cal" type="button"></button>
+    <button id="btn-download-diag" type="button"></button>
+    <button id="btn-download-landmarks" type="button"></button>
+    <button id="btn-save-server" type="button"></button>
+  </div>
+
+  <script type="module" src="app.js?v=20261111"></script>
+</body>
+</html>
