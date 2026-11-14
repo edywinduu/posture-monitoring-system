@@ -2,11 +2,24 @@
 
 Satu-satunya sumber kebenaran untuk nama kolom. Semua modul lain
 mengimpor konstanta dari sini agar mode webcam dan video identik.
+
+Riwayat skema
+-------------
+* **1.0.0** — 18 metadata + 5 fitur = 23 kolom.
+* **1.1.0** — Tambah ``cohort`` dan ``condition_tag`` → 20 metadata + 5 fitur
+  = 25 kolom. Kompatibel mundur: ``read_csv_typed`` mengisi default untuk
+  kolom yang hilang pada file 1.0.0.
 """
 from __future__ import annotations
 
+# Versi kontrak skema kolom saat ini.
+SCHEMA_VERSION: str = "1.1.0"
+
 # Empat kelas penelitian (urutan = urutan perekaman webcam).
 CLASSES: tuple[str, ...] = ("tegak", "kepala_maju", "membungkuk", "miring")
+
+# Kohort partisipan — dipisahkan ketat per participant_id.
+VALID_COHORTS: tuple[str, ...] = ("dev", "holdout")
 
 # Fase data. Kalibrasi BUKAN sampel berlabel.
 PHASE_CALIBRATION = "calibration"
@@ -35,9 +48,11 @@ LANDMARK_NAMES: tuple[str, ...] = (
 )
 
 # Kolom metadata yang ada di setiap CSV fitur berlabel (raw & calibrated).
+# PERUBAHAN 1.1.0: +cohort (setelah session_id), +condition_tag (setelah source_segment).
 METADATA_COLUMNS: list[str] = [
     "participant_id",
     "session_id",
+    "cohort",             # NEW 1.1.0 — 'dev' | 'holdout'
     "sample_id",          # kunci relasi raw <-> calibrated (unik global)
     "label",
     "phase",
@@ -46,6 +61,7 @@ METADATA_COLUMNS: list[str] = [
     "source_mode",        # webcam | video
     "source_video",       # nama file video (mode video) atau "" (webcam)
     "source_segment",     # id segmen sumber; dipakai cek kebocoran kalibrasi
+    "condition_tag",      # NEW 1.1.0 — tag kondisi rekaman (dikendalikan settings.yaml)
     "frame_width",
     "frame_height",
     "schema_version",
@@ -73,10 +89,12 @@ DIAGNOSTIC_COLUMNS: list[str] = (
 UNIQUE_FRAME_KEY: list[str] = ["participant_id", "session_id", "label", "source_segment", "frame_index"]
 
 COLUMN_DTYPES: dict[str, str] = {
-    "participant_id": "str", "session_id": "str", "sample_id": "str",
+    "participant_id": "str", "session_id": "str", "cohort": "str",
+    "sample_id": "str",
     "label": "str", "phase": "str", "frame_index": "int",
     "timestamp_seconds": "float", "source_mode": "str", "source_video": "str",
-    "source_segment": "str", "frame_width": "int", "frame_height": "int",
+    "source_segment": "str", "condition_tag": "str",
+    "frame_width": "int", "frame_height": "int",
     "schema_version": "str", "feature_version": "str",
     "calibration_version": "str", "landmark_quality": "float",
     "is_valid_frame": "int", "ear_features_valid": "int",
@@ -93,11 +111,20 @@ def make_sample_id(participant_id: str, session_id: str, label: str,
 
 
 def read_csv_typed(path):
-    """Membaca CSV pipeline dengan kolom teks sebagai string."""
+    """Membaca CSV pipeline dengan kolom teks sebagai string.
+
+    Backward-compat 1.0.0 → 1.1.0: kolom ``cohort`` dan ``condition_tag``
+    yang tidak ada di file lama diisi dengan default ``'dev'`` dan ``''``.
+    """
     import pandas as pd
 
     df = pd.read_csv(path, dtype={c: str for c in STR_COLUMNS}, keep_default_na=True)
     for c in STR_COLUMNS:
         if c in df.columns:
             df[c] = df[c].fillna("")
+    # --- Backward-compat 1.0.0 → 1.1.0 ---
+    if "cohort" not in df.columns:
+        df["cohort"] = "dev"
+    if "condition_tag" not in df.columns:
+        df["condition_tag"] = ""
     return df
