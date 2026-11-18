@@ -1,5 +1,5 @@
 {
-  "manifest_version": "1.0.0",
+  "manifest_version": "1.1.0",
   "participant_id": "P024",
   "session_id": "S001",
   "source_mode": "webcam",
@@ -16,7 +16,7 @@
   "config_path": "config/settings.yaml",
   "config_sha256": "5ca3e0d6f4215eaf6b996a0ee1b843535e39ae87a8fca8f2bddb8060913ee903",
   "versions": {
-    "schema_version": "1.0.0",
+    "schema_version": "1.1.0",
     "feature_version": "1.0.0",
     "calibration_version": "1.0.0"
   },
@@ -217,5 +217,13 @@
       "detail": "2 error"
     }
   ],
-  "web_recorder": true
+  "web_recorder": true,
+  "cohort": "dev",
+  "class_order": [
+    "tegak",
+    "kepala_maju",
+    "membungkuk",
+    "miring"
+  ],
+  "class_order_seed": null
 }

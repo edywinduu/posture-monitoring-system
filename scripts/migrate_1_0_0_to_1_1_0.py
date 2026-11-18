@@ -59,6 +59,7 @@ def _target_columns_for_csv(csv_path: Path) -> list[str] | None:
         name == "calibration_frames.csv"
         or name == "calibration.csv"
         or name.startswith("class_")
+        or name.startswith("frames_")
     ):
         return list(DIAGNOSTIC_COLUMNS)
     return None

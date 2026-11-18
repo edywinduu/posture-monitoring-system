@@ -84,6 +84,52 @@ def load_config(path: str | Path | None = None) -> dict[str, Any]:
             "model_laptop": "laptop_standar",
         },
     })
+    cfg.setdefault("classification", {
+        "random_seed": 42,
+        "default_cohort": "dev",
+        "scaler": "standard",
+        "class_weight": "balanced",
+        "models_out_dir": "models/classifiers",
+        "reports_out_dir": "results/classification_reports",
+        "rule_based": {
+            "raw": {
+                "miring_min_abs_angle_deg": 4.0,
+                "miring_min_abs_hoffset_norm": 0.10,
+                "membungkuk_max_vdist_norm": 0.39,
+                "membungkuk_max_ear_vdist_norm": 0.49,
+                "kepala_maju_max_vdist_norm": 0.50,
+                "kepala_maju_min_ear_width_ratio": 0.415,
+            },
+            "calibrated": {
+                "miring_min_abs_angle_deg": 3.5,
+                "miring_min_abs_hoffset_norm": 0.09,
+                "membungkuk_max_vdist_norm": 0.71,
+                "membungkuk_max_ear_vdist_norm": -0.105,
+                "kepala_maju_max_vdist_norm": 0.90,
+                "kepala_maju_min_ear_width_ratio": 1.04,
+            },
+        },
+        "models": {
+            "random_forest": {
+                "n_estimators": 200,
+                "max_depth": 15,
+                "min_samples_leaf": 5,
+            },
+            "svm": {
+                "kernel": "rbf",
+                "C": 1.0,
+                "gamma": "scale",
+            },
+            "mlp": {
+                "hidden_layer_sizes": [64, 32],
+                "activation": "relu",
+                "alpha": 0.001,
+                "learning_rate_init": 0.001,
+                "max_iter": 300,
+                "early_stopping": True,
+            },
+        },
+    })
     _sync_privacy_flags(cfg)
     cfg["_config_path"] = str(cfg_path)
     cfg["_config_sha256"] = hashlib.sha256(raw).hexdigest()

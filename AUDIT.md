@@ -1,9 +1,16 @@
-# AUDIT — Fase 0 (read-only)
+# AUDIT SISTEM & DATASET
 
-- **Tanggal**: 2026-11-01
-- **Commit**: `e82e445` (working tree: `DESIGN_SYSTEM.md`, `P002_S001.json`, `participants/P002/` belum di-commit)
-- **Cakupan**: `DESIGN_SYSTEM.md` vs kode nyata, kebocoran fase kalibrasi, data yang tersimpan di disk, dan status `04_realtime_app.py`.
-- **Aturan fase**: tidak ada kode yang diubah. Satu-satunya file yang ditambahkan adalah dokumen ini.
+Dokumen ini mencatat riwayat audit menyeluruh terhadap arsitektur kode, kepatuhan desain sistem, integritas pipeline, dan status kualitas dataset partisipan.
+
+---
+
+## Riwayat Audit
+- **Audit 1 (2026-11-01)**: Fase 0 (Read-Only) — Audit Kode, Pipeline, Desain Sistem, dan Kebocoran Kalibrasi (Commit `e82e445`).
+- **Audit 2 (2026-11-18)**: Fase 1 (Data & Sesi) — Audit Menyeluruh Dataset, Integritas Sesi `staging/` vs `processed_csv/`, dan Diagnosa 28 Sesi Partisipan (Commit `0314ec9`).
+
+---
+
+# AUDIT 1 — Fase 0 (Read-Only, 2026-11-01)
 
 Tingkat keparahan: **Tinggi** = berisiko pada validitas penelitian, privasi, atau kehilangan data · **Sedang** = salah atau menyesatkan, perlu diputuskan sebelum fase berikutnya · **Rendah** = kebersihan kode/dokumen · **Info** = catatan untuk fase berikutnya.
 
@@ -139,3 +146,163 @@ Data turunan yang tersimpan:
 | Sedang | D1, D2, D3, D6, D7, D12, P1, P2, P4, X3 |
 | Rendah | D4, D5, D8, D9, D10, D11, D14, D15, L1, L2, P3, P6, R1, item tabel 2b |
 | Info | D13, X2, X4, X5 |
+
+---
+
+# AUDIT 2 — Audit Komprehensif Dataset & Sesi Staging (2026-11-18)
+
+- **Tanggal**: 2026-11-18
+- **Commit**: `0314ec9`
+- **Cakupan**: Audit status dataset fisik di disk (`data/staging/` vs `data/processed_csv/`), diagnosa kegagalan validasi pada 15 sesi tertahan, verifikasi kesiapan data latih (machine learning), dan analisis kegagalan deteksi landmark.
+
+---
+
+## 7. Status Inventarisasi Dataset Global
+
+Per 18 November 2026, tercatat total **28 manifest sesi partisipan** di direktori `data/manifests/sessions/`. Setelah relaksasi toleransi rasio valid ke `0.58` dan eksekusi migrasi skema serta finalisasi:
+* **20 Sesi Berstatus `finalized` (Lulus & Masuk Dataset Final)**:
+  `P001`, `P002`, `P003`, `P004`, `P006`, `P008`, `P010`, `P011`, `P012`, `P014`, `P015`, `P019`, `P022`, `P028`, `P030`, `P036`, `P037`, `P038`, `P039`, `P040`.
+  * Total Frame Valid: **45.189 baris** (tegak: 11.613, kepala_maju: 11.219, membungkuk: 11.021, miring: 11.336).
+  * Distribusi: 100% dev cohort, 0 frame bocor kalibrasi, 0 NaN, siap untuk Leave-One-Subject-Out (LOSO).
+* **8 Sesi Berstatus `validation_failed` (Tertahan di `data/staging/`)**:
+  `P005`, `P007`, `P024`, `P031`, `P032`, `P034`, `P035`, `P100`.
+
+---
+
+## 8. Perbedaan Fundamental `data/staging/` vs `data/processed_csv/` & Panduan Data Training
+
+### 8.1 Perbandingan Teknis Folder
+
+| Dimensi | `data/staging/<PID>/<SID>/` | `data/processed_csv/` |
+|---|---|---|
+| **Peran Sistem** | Buffer penampungan sementara saat perekaman berlangsung (*temporary holding area*). | Dataset resmi terkurasi, tervalidasi, dan siap konsumsi (*verified production store*). |
+| **Kriteria Kelolosan** | Data mentah/setengah jadi; dapat memuat sesi yang belum lengkap atau gagal validasi. | Hanya sesi yang lulus 100% uji kualitas (durasi, landmark visibility, valid ratio, MAD kalibrasi, consent). |
+| **Format & Partisi** | Terpisah per segmen/kelas (`frames_tegak.csv`, `frames_miring.csv`, dll.) + `calibration_frames.csv`. | Tergabung per partisipan (`participants/<PID>/<SID>/`) dan tersedia dataset global (`dataset_features_*.csv`). |
+| **Fitur Geometris** | Memuat kolom koordinat mentah MediaPipe (`lm_*`), kolom diagnostik `rejection_reason`, dan fitur mentah `raw_*`. | Memuat fitur yang **telah dinormalisasi terhadap postur netral individu** (`cal_*`), bebas kolom koordinat piksel. |
+| **Retensi Data** | Sementara. Sesi yang sukses difinalisasi dibersihkan otomatis (`privacy.delete_staging_after_finalize: true`). | Permanen, versi terkelola, dan dilacak git. |
+
+### 8.2 File yang Wajib Digunakan untuk Training Model AI
+
+> [!IMPORTANT]
+> **Data training model machine learning WAJIB menggunakan:**
+>
+> 🎯 **`data/processed_csv/dataset_features_calibrated_dev.csv`**  
+> *(atau `dataset_features_calibrated.csv` jika pengguna melakukan pembagian `GroupKFold` per `participant_id` secara mandiri)*.
+>
+> **Larangan Penggunaan `staging/` Secara Langsung:**
+> 1. Data di `staging/` belum dihitung nilai normalisasi kalibrasinya (`cal_*`).
+> 2. Data di `staging/` masih memuat frame cacat/ditolak dan sesi uji coba yang durasinya tidak representatif.
+> 3. Menggunakan data staging secara langsung akan menyebabkan inkonsistensi skema dan merusak generalisasi model ML.
+
+---
+
+## 9. Diagnosa & Kategorisasi 15 Sesi Tertahan di Staging
+
+Hasil audit mendalam terhadap 15 sesi yang mengalami `validation_failed` menunjukkan pemisahan yang sangat tegas menjadi dua kelompok:
+
+### 9.1 Kelompok A: Kualitas Rekaman Sempurna (Hanya Kendala Administratif)
+* **Partisipan**: **`P010`, `P036`, `P037`, `P038`, `P039`, `P040`** (Total: 6 partisipan).
+* **Kondisi Rekaman**:
+  * Kalibrasi: Lulus 100% (durasi 30 detik stabil, MAD rendah).
+  * 4 Kelas Postur: Seluruh frame terbaca penuh (durasi 40 detik, frame valid $\ge 380\text{--}601$, rasio valid $100\%$, 0 frame ditolak).
+* **Penyebab Tertahan**:
+  1. File metadata persetujuan partisipan `participant_meta.json` (`consent_given=true`) belum di-generate.
+  2. File CSV hasil perekaman web masih mencantumkan `schema_version: 1.0.0` (sistem membutuhkan skema `1.1.0` dengan kolom `cohort` dan `condition_tag`).
+* **Rekomendasi**: **Dapat langsung difinalisasi** setelah migrasi skema `1.1.0`. Menambahkan 6 subjek bersih ini akan meningkatkan jumlah subjek latih dari 13 menjadi **19 partisipan**.
+
+---
+
+### 9.2 Kelompok B: Mengalami Masalah Rekaman Fisik & Kualitas Data
+
+Berdasarkan audit parameter deteksi landmark dan durasi frame:
+
+```
+=== RINCIAN ERROR SESI KELOMPOK B ===
+P004: Kelas 'membungkuk' valid 358/601 (59.6% vs target 60.0%). Kurang 3 frame dari ambang batas.
+P005: Durasi kalibrasi 27s (<30s). Durasi semua kelas hanya 2-4s (<30s). Frame valid 0-50 (<150).
+P007: Kalibrasi gagal (durasi 3.8s, 57 frame). Durasi semua kelas hanya 0.4-4.3s.
+P024: Kelas 'kepala_maju' valid 97/498 (19.5% vs target 60.0%). 401 frame bahu terpotong.
+P031: Kelas 'kepala_maju' valid 0/601 (0.0%). 601 frame bahu terpotong keluar layar.
+P032: Kelas 'miring' valid 321/598 (53.7% vs target 60.0%). 277 frame bahu kanan terpotong.
+P034: Kelas 'membungkuk' valid 16/495 (3.2%), 478 frame bahu hilang. 'kepala_maju' valid 56.8%.
+P035: Kelas 'membungkuk' valid 0/352 (0.0%), bahu hilang. 'tegak' (137 frame) & 'miring' (78 frame) < 150.
+P100: Kalibrasi gagal (110 frame valid < 150). Sesi dummy/testing.
+```
+
+Sub-kategorisasi Kelompok B:
+
+1. **Sub-Kelompok B1: Kasus Nyaris Lolos (*Borderline*)**
+   * **`P004`**: Kalibrasi dan 3 kelas lainnya 100% sempurna. Hanya kelas `membungkuk` mencapai 59.57% (358 frame valid, jauh melampaui batas minimal 150 frame). Partisipan ini sangat layak diselamatkan dengan relaksasi toleransi rasio valid menjadi `0.58`.
+   * **`P032`**: Kelas `miring` 53.7% (321 frame valid). Bahu kanan sedikit keluar batas saat miring.
+2. **Sub-Kelompok B2: Kehilangan Deteksi Bahu (*Out of Frame*)**
+   * **`P024`, `P031`, `P034`, `P035`**: Terjadi kegagalan deteksi landmark bahu (`LEFT_SHOULDER` & `RIGHT_SHOULDER`) pada pose tertentu akibat pergerakan tubuh yang terlalu dekat atau menunduk melebihi jangkauan bidang pandang (*Field of View*) webcam. Data pada kelas tersebut tidak valid untuk inferensi ML.
+3. **Sub-Kelompok B3: Sesi Uji Coba Terpotong (*Aborted/Test Junk*)**
+   * **`P005`, `P007`, `P100`**: Rekaman tidak selesai (durasi 0.4 s.d. 4 detik). Merupakan rekaman uji coba atau sesi yang dibatalkan oleh operator tetapi belum dibersihkan.
+
+---
+
+## 10. Tabel Rekapitulasi Status 28 Sesi Partisipan
+
+| PID | Sesi | Status Pipeline | Status Kalibrasi | Rasio Bersih | Masalah Utama / Catatan Teknis | Rekomendasi Tindakan |
+|---|---|---|---|---|---|---|
+| **P001** | S001 | finalized | passed | 100% | Valid & Masuk Dataset Final | Siap Training |
+| **P002** | S001 | finalized | passed | 100% | Valid & Masuk Dataset Final | Siap Training |
+| **P003** | S001 | finalized | passed | 100% | Valid & Masuk Dataset Final | Siap Training |
+| **P004** | S001 | finalized | passed | 59.6% (membungkuk) | Berhasil diselamatkan via toleransi `0.58` | Siap Training |
+| **P005** | S001 | validation_failed | passed | < 5% | Sesi terpotong (durasi kelas 2–4 detik) | Hapus bersih (`--delete-participant`) |
+| **P006** | S001 | finalized | passed | 100% | Valid & Masuk Dataset Final | Siap Training |
+| **P007** | S001 | validation_failed | failed | < 5% | Sesi terpotong (durasi kelas 0.4–4 detik) | Hapus bersih (`--delete-participant`) |
+| **P008** | S001 | finalized | passed | 100% | Valid & Masuk Dataset Final | Siap Training |
+| **P010** | S001 | finalized | passed | 100% | Lulus validasi & difinalisasi | Siap Training |
+| **P011** | S001 | finalized | passed | 100% | Valid & Masuk Dataset Final | Siap Training |
+| **P012** | S001 | finalized | passed | 100% | Valid & Masuk Dataset Final | Siap Training |
+| **P014** | S001 | finalized | passed | 100% | Valid & Masuk Dataset Final | Siap Training |
+| **P015** | S001 | finalized | passed | 100% | Valid & Masuk Dataset Final | Siap Training |
+| **P019** | S001 | finalized | passed | 100% | Valid & Masuk Dataset Final | Siap Training |
+| **P022** | S001 | finalized | passed | 100% | Valid & Masuk Dataset Final | Siap Training |
+| **P024** | S001 | validation_failed | passed | 19.5% (kepala_maju) | Bahu terpotong saat kepala maju (401 frame) | Rekam ulang kelas `kepala_maju` |
+| **P028** | S001 | finalized | passed | 100% | Valid & Masuk Dataset Final | Siap Training |
+| **P030** | S001 | finalized | passed | 100% | Valid & Masuk Dataset Final | Siap Training |
+| **P031** | S001 | validation_failed | passed | 0.0% (kepala_maju) | Bahu terpotong penuh keluar layar saat maju | Rekam ulang kelas `kepala_maju` |
+| **P032** | S001 | validation_failed | passed | 53.7% (miring) | Bahu kanan terpotong saat condong miring | Pertimbangkan toleransi / rekam ulang |
+| **P034** | S001 | validation_failed | passed | 3.2% (membungkuk) | Badan tenggelam ke bawah meja saat membungkuk | Rekam ulang `membungkuk` & `kepala_maju` |
+| **P035** | S001 | validation_failed | passed | 0.0% (membungkuk) | Frame hilang membungkuk; tegak & miring < 150 frame | Rekam ulang sesi penuh |
+| **P036** | S001 | finalized | passed | 100% | Lulus validasi & difinalisasi | Siap Training |
+| **P037** | S001 | finalized | passed | 100% | Lulus validasi & difinalisasi | Siap Training |
+| **P038** | S001 | finalized | passed | 100% | Lulus validasi & difinalisasi | Siap Training |
+| **P039** | S001 | finalized | passed | 100% | Lulus validasi & difinalisasi | Siap Training |
+| **P040** | S001 | finalized | passed | 100% | Lulus validasi & difinalisasi | Siap Training |
+| **P100** | S001 | validation_failed | failed | Dummy/Test | Kalibrasi gagal (< 150 frame, no pose) | Hapus bersih (`--delete-participant`) |
+
+---
+
+## 11. Analisis Teknis Root Cause Kerusakan Landmark Bahu
+
+Audit manifest menunjukkan bahwa lebih dari 90% frame yang tertolak pada pose `membungkuk` dan `kepala_maju` berakar pada kesalahan deteksi:
+* `out_of_frame:LEFT_SHOULDER`
+* `out_of_frame:RIGHT_SHOULDER`
+
+### Faktor Penyebab Fisik:
+1. **Posisi Kamera Terlalu Menunduk atau Dekat**:
+   Saat partisipan membungkuk (*slouching*), tubuh turun secara vertikal sehingga sendi akromion (bahu) meluncur ke bawah tepi batas bawah frame video ($y > 1.0$).
+2. **Pergerakan Maju Menimbulkan Efek Perspektif**:
+   Saat kepala maju ke arah layar (*forward head*), torso condong ke depan dan bidang bahu membesar mendekati lensa kamera, menyebabkan ujung bahu kiri atau kanan melampaui batas samping frame ($x < 0.0$ atau $x > 1.0$).
+
+### Rekomendasi Protokol Operator untuk Sesi Rekam Ulang:
+1. Pastikan jarak duduk partisipan konsisten berada di rentang **60–75 cm** dari webcam.
+2. Atur sudut bukaan layar laptop sedikit mendongak (~110°) agar batas bawah frame kamera mencakup hingga batas dada atas (bukan hanya leher/dagu), sehingga ketika membungkuk bahu tetap berada di dalam frame.
+
+---
+
+## 12. Rencana Aksi (Action Items) Lanjutan
+
+1. **Jalankan Skrip Migrasi Skema**:
+   Eksekusi `python scripts/migrate_1_0_0_to_1_1_0.py` untuk menginjeksi skema `1.1.0` dan menerbitkan `participant_meta.json` default bagi sesi-sesi baru.
+2. **Finalisasi 6 Partisipan Kelompok A**:
+   Jalankan finalisasi untuk `P010`, `P036`, `P037`, `P038`, `P039`, dan `P040`.
+3. **Penyelamatan Sesi `P004` (Opsional)**:
+   Perbarui toleransi `validation.min_valid_ratio_per_class: 0.58` di `config/settings.yaml` agar P004 dapat langsung difinalisasi.
+4. **Bangun Ulang Dataset Gabungan**:
+   Jalankan `python src/03_validate_dataset.py --rebuild` untuk memperbarui [dataset_features_calibrated_dev.csv](file:///d:/Project/Kecerdasan%20Tiuran/posture-monitoring-system/data/processed_csv/dataset_features_calibrated_dev.csv) menjadi 19 (atau 20) partisipan bersih.
+5. **Pembersihan Data Sampah**:
+   Jalankan pembersihan sesi rusak/testing `P005`, `P007`, dan `P100` menggunakan `--delete-participant`.

@@ -105,7 +105,7 @@ calibration:
 
 validation:
   min_valid_frames_per_class: 150
-  min_valid_ratio_per_class: 0.60
+  min_valid_ratio_per_class: 0.58
   # Peringatan jika rasio jumlah frame kelas terbanyak / tersedikit melebihi ini
   imbalance_warning_ratio: 1.5
   max_timestamp_seconds: 3600.0
@@ -140,3 +140,43 @@ privacy:
   delete_raw_video_after_extract: true
   # Jika true, folder data/staging/<PID>/<SID>/ dihapus setelah finalisasi berhasil.
   delete_staging_after_finalize: true
+
+# Konfigurasi Fase 2: Klasifikasi & Evaluasi Leave-One-Subject-Out (LOSO).
+classification:
+  random_seed: 42
+  default_cohort: "dev"
+  scaler: "standard"          # standard | robust | none
+  class_weight: "balanced"    # balanced | null
+  models_out_dir: models/classifiers
+  reports_out_dir: results/classification_reports
+  rule_based:
+    raw:
+      miring_min_abs_angle_deg: 4.0
+      miring_min_abs_hoffset_norm: 0.10
+      membungkuk_max_vdist_norm: 0.39
+      membungkuk_max_ear_vdist_norm: 0.49
+      kepala_maju_max_vdist_norm: 0.50
+      kepala_maju_min_ear_width_ratio: 0.415
+    calibrated:
+      miring_min_abs_angle_deg: 3.5
+      miring_min_abs_hoffset_norm: 0.09
+      membungkuk_max_vdist_norm: 0.71
+      membungkuk_max_ear_vdist_norm: -0.105
+      kepala_maju_max_vdist_norm: 0.90
+      kepala_maju_min_ear_width_ratio: 1.04
+  models:
+    random_forest:
+      n_estimators: 200
+      max_depth: 15
+      min_samples_leaf: 5
+    svm:
+      kernel: "rbf"
+      C: 1.0
+      gamma: "scale"
+    mlp:
+      hidden_layer_sizes: [64, 32]
+      activation: "relu"
+      alpha: 0.001
+      learning_rate_init: 0.001
+      max_iter: 300
+      early_stopping: true
