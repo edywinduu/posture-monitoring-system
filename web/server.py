@@ -63,6 +63,12 @@ from utils.session import (  # noqa: E402
     validate_ids,
 )
 from utils.video_processing import segment_stats  # noqa: E402
+from web.demo.demo_server import (  # noqa: E402
+    handle_models as handle_demo_models,
+    handle_predict as handle_demo_predict,
+    handle_stats as handle_demo_stats,
+    warmup_models as warmup_demo_models,
+)
 
 EXPORTS_DIR = WEB_DIR / "exports"
 
@@ -492,11 +498,21 @@ class WebRecorderRequestHandler(BaseHTTPRequestHandler):
             self.send_error(HTTPStatus.NOT_FOUND, "Model tidak ditemukan")
             return
 
+        if path_str in ("/demo", "/web/demo"):
+            self.send_response(HTTPStatus.FOUND)
+            self.send_header("Location", f"{path_str}/")
+            self.end_headers()
+            return
+
         clean_rel = path_str.removeprefix("/web/").lstrip("/")
         candidate = (WEB_DIR / clean_rel).resolve()
-        if (candidate == WEB_DIR or WEB_DIR in candidate.parents) and candidate.is_file():
-            self._serve_file(candidate, head_only=head_only)
-            return
+        if candidate == WEB_DIR or WEB_DIR in candidate.parents:
+            if candidate.is_dir() and (candidate / "index.html").is_file():
+                self._serve_file(candidate / "index.html", head_only=head_only)
+                return
+            if candidate.is_file():
+                self._serve_file(candidate, head_only=head_only)
+                return
 
         self.send_error(HTTPStatus.NOT_FOUND, "Halaman tidak ditemukan")
 
@@ -517,22 +533,33 @@ class WebRecorderRequestHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/sessions":
             self._send_json(HTTPStatus.OK, handle_get_sessions())
             return
+        if parsed.path == "/api/demo/models":
+            self._send_json(HTTPStatus.OK, handle_demo_models())
+            return
+        if parsed.path == "/api/demo/stats":
+            self._send_json(HTTPStatus.OK, handle_demo_stats())
+            return
         self._route_static(parsed.path, head_only=False)
 
     def do_POST(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
-        if parsed.path == "/api/save-session":
+        if parsed.path in ("/api/save-session", "/api/demo/predict"):
             length = int(self.headers.get("Content-Length", "0"))
             raw_body = self.rfile.read(length) if length > 0 else b"{}"
             try:
                 payload = json.loads(raw_body.decode("utf-8"))
-                status, resp = handle_save_session(payload)
+                if parsed.path == "/api/demo/predict":
+                    status, resp = handle_demo_predict(payload)
+                else:
+                    status, resp = handle_save_session(payload)
                 self._send_json(status, resp)
             except Exception as exc:  # noqa: BLE001
-                self._send_json(
-                    HTTPStatus.INTERNAL_SERVER_ERROR,
-                    {"ok": False, "message": f"Server error: {exc}", "issues": []},
+                err_payload = (
+                    {"error": str(exc)}
+                    if parsed.path == "/api/demo/predict"
+                    else {"ok": False, "message": f"Server error: {exc}", "issues": []}
                 )
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, err_payload)
             return
         self.send_error(HTTPStatus.NOT_FOUND, "Endpoint API tidak dikenal")
 
@@ -571,10 +598,24 @@ def create_fastapi_app():
     async def api_sessions():
         return handle_get_sessions()
 
+    @fapp.get("/api/demo/models")
+    async def api_demo_models():
+        return handle_demo_models()
+
+    @fapp.get("/api/demo/stats")
+    async def api_demo_stats():
+        return handle_demo_stats()
+
     @fapp.post("/api/save-session")
     async def api_save_session(req: Request):
         payload = await req.json()
         status, resp = handle_save_session(payload)
+        return JSONResponse(content=resp, status_code=int(status))
+
+    @fapp.post("/api/demo/predict")
+    async def api_demo_predict(req: Request):
+        payload = await req.json()
+        status, resp = handle_demo_predict(payload)
         return JSONResponse(content=resp, status_code=int(status))
 
     models_dir = PROJECT_ROOT / "models" / "mediapipe"
@@ -614,15 +655,33 @@ def create_flask_app():
     def api_sessions():
         return jsonify(handle_get_sessions())
 
+    @fl_app.get("/api/demo/models")
+    def api_demo_models():
+        return jsonify(handle_demo_models())
+
+    @fl_app.get("/api/demo/stats")
+    def api_demo_stats():
+        return jsonify(handle_demo_stats())
+
     @fl_app.post("/api/save-session")
     def api_save_session():
         payload = request.get_json(force=True, silent=True) or {}
         status, resp = handle_save_session(payload)
         return jsonify(resp), int(status)
 
+    @fl_app.post("/api/demo/predict")
+    def api_demo_predict():
+        payload = request.get_json(force=True, silent=True) or {}
+        status, resp = handle_demo_predict(payload)
+        return jsonify(resp), int(status)
+
     @fl_app.get("/models/mediapipe/<path:filename>")
     def serve_model(filename: str):
         return send_from_directory(str(PROJECT_ROOT / "models" / "mediapipe"), filename)
+
+    @fl_app.get("/demo/")
+    def demo_index():
+        return send_from_directory(str(WEB_DIR / "demo"), "index.html")
 
     @fl_app.get("/")
     @fl_app.get("/index.html")
@@ -646,13 +705,16 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     url = f"http://{args.host}:{args.port}"
+    warmed = warmup_demo_models(load_config())
     server = ThreadingHTTPServer((args.host, args.port), WebRecorderRequestHandler)
     print("=" * 72)
-    print("  SISTEM PEREKAMAN POSTUR BERBASIS WEB (CLIENT-SIDE MEDIAPIPE POSE)")
+    print("  SISTEM PEREKAMAN & DEMO KLASIFIKASI POSTUR BERBASIS WEB")
     print("=" * 72)
-    print(f"  URL Aplikasi Web : {url}")
+    print(f"  URL Perekaman    : {url}")
+    print(f"  URL Demo Model   : {url}/demo/")
     print(f"  Folder Statis    : {WEB_DIR}")
     print(f"  Model Lokal      : {PROJECT_ROOT / 'models' / 'mediapipe'}")
+    print(f"  Model Klasifikasi: {', '.join(warmed) if warmed else '-'}")
     print(f"  Output Ekspor    : {EXPORTS_DIR}")
     print("  Tekan Ctrl+C untuk menghentikan server.")
     print("=" * 72)

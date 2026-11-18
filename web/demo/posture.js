@@ -41,9 +41,9 @@ export const CALIBRATION_METHODS = {
 export const CONFIG = {
   landmarks: { visibility_threshold: 0.5, require_ears: true, min_shoulder_width_px: 30.0, in_frame_margin: 0.0 },
   target_fps: 15.0,
-  calibration_seconds: 30.0,
+  calibration_seconds: 10.0,
   calibration: {
-    min_valid_frames: 150,
+    min_valid_frames: 80,
     min_valid_ratio: 0.70,
     ratio_min_reference: 0.10,
     max_mad: {

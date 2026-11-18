@@ -230,7 +230,6 @@ def build_model_pipeline(model_name: str, cfg: dict[str, Any], feature_set: str)
             C=float(scfg.get("C", 1.0)),
             gamma=scfg.get("gamma", "scale"),
             class_weight=class_weight,
-            probability=True,
             random_state=seed,
         )
     elif model_name == "mlp":
