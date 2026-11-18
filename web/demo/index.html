@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jejeg · Cek Postur</title>
+  <meta name="description" content="Demo klasifikasi postur tubuh bagian atas pengguna laptop dari webcam, dengan kalibrasi per pengguna.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@500;700&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- ============ IZIN (muncul pertama kali) ============ -->
+  <dialog id="consent" class="consent" aria-labelledby="consentTitle">
+    <form method="dialog" class="consent-inner">
+      <div class="consent-head">
+        <span class="dot" aria-hidden="true"></span>
+        <span class="mono">同意 · IZIN</span>
+      </div>
+      <h2 id="consentTitle" class="jp-title">Sebelum mulai</h2>
+      <p>Web ini memakai kamera laptop untuk membaca posisi kepala dan bahu kamu, lalu menebak postur duduk kamu.</p>
+      <ul class="consent-list">
+        <li><b>Video tidak direkam dan tidak dikirim.</b> Gambar kamera hanya diproses di laptop ini.</li>
+        <li>Yang dipakai hanya angka posisi 5 titik tubuh (hidung, 2 telinga, 2 bahu) selama sesi berjalan.</li>
+        <li>Angka itu dipakai untuk analisis postur di halaman ini dan hilang saat halaman ditutup.</li>
+        <li>Kamu bisa berhenti kapan saja dengan menutup halaman.</li>
+      </ul>
+      <label class="check">
+        <input type="checkbox" id="consentCheck">
+        <span>Saya mengerti dan mengizinkan kamera dipakai untuk analisis postur.</span>
+      </label>
+      <p class="error" id="consentError" hidden>Centang persetujuan dulu, ya.</p>
+      <div class="consent-actions">
+        <button type="button" class="btn primary" id="consentAccept">Setuju dan mulai</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="sheet">
+
+    <!-- ============ KEPALA ============ -->
+    <header class="top">
+      <div class="brand">
+        <div class="brand-meta"><span class="dot" aria-hidden="true"></span><span class="mono">NO.02 · CEK POSTUR</span></div>
+        <h1 class="title">Jejeg <span class="title-kana">ジェジェグ</span></h1>
+      </div>
+      <div class="controls">
+        <label class="field">
+          <span class="mono">MODEL</span>
+          <select id="modelSelect">
+            <option value="auto">Otomatis (terbaik)</option>
+            <option value="random_forest">Random Forest</option>
+            <option value="svm">SVM</option>
+            <option value="mlp">MLP</option>
+            <option value="rule_based">Baseline aturan</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="mono">INGATKAN SETELAH</span>
+          <select id="alertSelect">
+            <option value="10">10 detik</option>
+            <option value="20" selected>20 detik</option>
+            <option value="30">30 detik</option>
+            <option value="60">60 detik</option>
+          </select>
+        </label>
+      </div>
+    </header>
+    <p class="model-note mono" id="modelNote">memeriksa model…</p>
+
+    <!-- ============ UTAMA ============ -->
+    <main class="stage">
+      <div class="vertical jp" aria-hidden="true">姿勢をととのえる</div>
+
+      <section class="camera-col" aria-label="Kamera">
+        <div class="camera" id="camera">
+          <video id="video" playsinline muted></video>
+          <canvas id="overlay"></canvas>
+          <p class="cam-hint" id="camHint" hidden></p>
+          <div class="camera-msg" id="cameraMsg">
+            <span class="sun" aria-hidden="true"></span>
+            <p id="cameraMsgText">Kamera belum aktif.</p>
+          </div>
+        </div>
+
+        <div class="calib">
+          <div class="calib-row">
+            <span class="mono" id="calibLabel">KALIBRASI · DUDUK TEGAK</span>
+            <span class="mono" id="calibCount">0 / 30</span>
+          </div>
+          <div class="rule"><i id="calibFill"></i></div>
+          <p class="hint" id="calibHint">Duduk tegak seperti biasa, pandangan lurus ke layar, kepala dan kedua bahu terlihat di kamera.</p>
+          <ul class="reasons" id="calibReasons" hidden></ul>
+        </div>
+
+        <div class="actions">
+          <button class="btn primary" id="btnCalibrate" disabled>Mulai kalibrasi</button>
+          <button class="btn" id="btnPause" disabled>Jeda</button>
+        </div>
+      </section>
+
+      <section class="result-col" aria-label="Hasil" aria-live="polite">
+        <div class="now">
+          <span class="kanji jp" id="kanji">・</span>
+          <div class="now-text">
+            <span class="mono">SEKARANG</span>
+            <p class="now-name" id="nowName">Menunggu kalibrasi</p>
+            <p class="mono" id="nowTimer">—</p>
+            <p class="tip" id="nowTip">Setelah kalibrasi, postur kamu dibaca setiap saat.</p>
+          </div>
+        </div>
+
+        <div class="alert" id="alert" hidden role="alert">
+          <span class="stamp jp" aria-hidden="true">注意</span>
+          <div>
+            <p class="alert-title" id="alertTitle">Sudah cukup lama membungkuk</p>
+            <p class="alert-body" id="alertBody">Tegakkan punggung sebentar.</p>
+          </div>
+        </div>
+
+        <div class="bars" id="bars"></div>
+        <p class="mono small">keyakinan rata-rata 1 detik terakhir</p>
+      </section>
+    </main>
+
+    <!-- ============ RIWAYAT SESI ============ -->
+    <section class="history" aria-label="Riwayat sesi">
+      <span class="big-no jp" aria-hidden="true">02</span>
+      <div class="history-main">
+        <div class="history-row">
+          <span class="mono">RIWAYAT SESI</span>
+          <span class="mono" id="sessionSummary">belum ada data</span>
+        </div>
+        <canvas id="ribbon" height="10"></canvas>
+        <div class="legend mono">
+          <span><i class="sw ok"></i>tegak</span>
+          <span><i class="sw bad"></i>postur berisiko</span>
+          <span><i class="sw none"></i>tubuh tidak terbaca</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ STATISTIK ============ -->
+    <details class="stats" id="stats">
+      <summary><span class="mono">統計 · STATISTIK</span><span class="mono">buka ↓</span></summary>
+
+      <div class="stats-grid">
+        <div class="box">
+          <div class="box-head"><span class="mono">tab.1</span><h3>Sesi ini</h3></div>
+          <dl class="kv" id="sessionStats"></dl>
+          <div class="share" id="sessionShare"></div>
+        </div>
+
+        <div class="box wide">
+          <div class="box-head"><span class="mono">tab.2</span><h3>Perbandingan model (LOSO)</h3></div>
+          <div id="modelTable" class="table-wrap"><p class="hint">Memuat laporan evaluasi…</p></div>
+          <p class="hint" id="compareNote"></p>
+        </div>
+
+        <div class="box">
+          <div class="box-head"><span class="mono">fig.2</span><h3>Confusion matrix</h3></div>
+          <label class="field inline">
+            <span class="mono">MODEL</span>
+            <select id="cmModel"></select>
+            <select id="cmSet">
+              <option value="calibrated">terkalibrasi</option>
+              <option value="raw">mentah</option>
+            </select>
+          </label>
+          <div id="cmGrid" class="cm"></div>
+          <p class="hint">Baris = postur sebenarnya, kolom = tebakan model. Angka = persen per baris.</p>
+        </div>
+      </div>
+    </details>
+
+    <footer class="foot">
+      <span class="mono">Pengaruh kalibrasi per pengguna terhadap klasifikasi postur tubuh bagian atas · MediaPipe Pose</span>
+      <span class="mono">Kecerdasan Tiruan · Universitas Udayana · 2026</span>
+    </footer>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

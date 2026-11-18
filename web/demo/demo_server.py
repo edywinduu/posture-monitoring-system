@@ -1,0 +1,409 @@
+r"""Server ringan untuk web demo klasifikasi postur (web/demo/).
+
+Yang disajikan:
+1. Halaman demo (index.html, style.css, app.js, posture.js) dari folder ini.
+2. Model MediaPipe lokal /models/mediapipe/pose_landmarker_full.task (kalau ada).
+3. API kecil:
+   GET  /api/demo/models   -> model .joblib yang sudah dilatih, model terbaik, dan ambang dari settings.yaml
+   POST /api/demo/predict  -> {"model": "auto"|"random_forest"|"svm"|"mlp"|"rule_based",
+                               "features": {"cal_<fitur>": angka, ...}}  -> label + probabilitas
+   GET  /api/demo/stats    -> ringkasan evaluasi LOSO dari results/classification_reports/
+
+Tidak mengubah file apa pun di luar folder web/demo/. Hanya MEMBACA:
+  config/settings.yaml, models/classifiers/*.joblib (hasil src/05_train_models.py),
+  results/classification_reports/loso_evaluation_summary.json.
+
+Cara menjalankan (dari root proyek):
+    python web/demo/demo_server.py --port 8001
+lalu buka http://127.0.0.1:8001
+Butuh scikit-learn + joblib (requirements.txt) supaya model .joblib bisa dipakai.
+Tanpa itu, halaman tetap jalan memakai baseline aturan dari settings.yaml.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import mimetypes
+import threading
+import webbrowser
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+DEMO_DIR = Path(__file__).resolve().parent
+DEFAULT_PROJECT_ROOT = DEMO_DIR.parents[1]  # web/demo -> web -> root proyek
+
+CLASSES = ["tegak", "kepala_maju", "membungkuk", "miring"]
+ML_MODELS = ["random_forest", "svm", "mlp"]
+ALL_MODELS = ["rule_based", *ML_MODELS]
+DISPLAY = {
+    "rule_based": "Baseline aturan",
+    "random_forest": "Random Forest",
+    "svm": "SVM (RBF)",
+    "mlp": "MLP",
+}
+FEATURE_SET = "calibrated"  # demo selalu memakai fitur terkalibrasi (fokus penelitian)
+
+PROJECT_ROOT = DEFAULT_PROJECT_ROOT
+_bundle_cache: dict[str, Any] = {}
+_cache_lock = threading.Lock()
+
+
+# ----------------------------------------------------------------------------
+# Membaca konfigurasi & artefak
+# ----------------------------------------------------------------------------
+def load_settings() -> dict[str, Any]:
+    path = PROJECT_ROOT / "config" / "settings.yaml"
+    if not path.is_file():
+        return {}
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        return {}
+    try:
+        with path.open("r", encoding="utf-8") as fh:
+            return yaml.safe_load(fh) or {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def models_dir(cfg: dict[str, Any]) -> Path:
+    rel = (cfg.get("classification") or {}).get("models_out_dir", "models/classifiers")
+    return PROJECT_ROOT / rel
+
+
+def reports_dir(cfg: dict[str, Any]) -> Path:
+    rel = (cfg.get("classification") or {}).get("reports_out_dir", "results/classification_reports")
+    return PROJECT_ROOT / rel
+
+
+def sklearn_available() -> bool:
+    try:
+        import joblib  # noqa: F401
+        import sklearn  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def load_summary(cfg: dict[str, Any]) -> dict[str, Any] | None:
+    path = reports_dir(cfg) / "loso_evaluation_summary.json"
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def best_model_info(cfg: dict[str, Any], summary: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Model terbaik (fitur terkalibrasi) menurut laporan, sama aturannya dengan utils/classification.py."""
+    if summary:
+        arts = summary.get("model_artifacts") or {}
+        best = (arts.get("best_models") or {}).get(FEATURE_SET)
+        if best and best.get("model"):
+            return best
+        evals = (summary.get("evaluations") or {}).get(FEATURE_SET) or {}
+        if evals:
+            name, res = max(
+                evals.items(),
+                key=lambda kv: (kv[1]["subject_summary"]["mean_macro_f1"], kv[1]["subject_summary"]["mean_accuracy"]),
+            )
+            return {
+                "model": name,
+                "display_name": res.get("display_name", DISPLAY.get(name, name)),
+                "mean_macro_f1": res["subject_summary"]["mean_macro_f1"],
+                "mean_accuracy": res["subject_summary"]["mean_accuracy"],
+            }
+    if (models_dir(cfg) / f"best_model_{FEATURE_SET}.joblib").is_file():
+        return {"model": "best", "display_name": "Model terbaik", "mean_macro_f1": None, "mean_accuracy": None}
+    return None
+
+
+def client_config(cfg: dict[str, Any]) -> dict[str, Any]:
+    """Ambang yang dipakai halaman (menimpa default di posture.js)."""
+    out: dict[str, Any] = {}
+    lm = cfg.get("landmarks") or {}
+    if lm:
+        out["landmarks"] = {k: lm[k] for k in ("visibility_threshold", "require_ears", "min_shoulder_width_px", "in_frame_margin") if k in lm}
+    cal = cfg.get("calibration") or {}
+    if cal:
+        out["calibration"] = {
+            "min_valid_frames": cal.get("min_valid_frames"),
+            "min_valid_ratio": cal.get("min_valid_ratio"),
+            "ratio_min_reference": cal.get("ratio_min_reference"),
+            "max_mad": cal.get("max_mad"),
+        }
+        out["calibration"] = {k: v for k, v in out["calibration"].items() if v is not None}
+    rb = ((cfg.get("classification") or {}).get("rule_based") or {}).get(FEATURE_SET)
+    if rb:
+        out["rule_based_calibrated"] = rb
+    fps = (cfg.get("processing") or {}).get("target_fps")
+    if fps:
+        out["target_fps"] = fps
+    dur = (cfg.get("durations") or {}).get("calibration_seconds")
+    if dur:
+        out["calibration_seconds"] = dur
+    return out
+
+
+def model_path(cfg: dict[str, Any], name: str) -> Path:
+    if name == "best":
+        return models_dir(cfg) / f"best_model_{FEATURE_SET}.joblib"
+    return models_dir(cfg) / f"{FEATURE_SET}_{name}.joblib"
+
+
+def load_bundle(path: Path) -> dict[str, Any]:
+    key = f"{path}:{path.stat().st_mtime_ns}"
+    with _cache_lock:
+        if key not in _bundle_cache:
+            import joblib  # type: ignore
+            _bundle_cache[key] = joblib.load(path)
+        return _bundle_cache[key]
+
+
+# ----------------------------------------------------------------------------
+# Handler API
+# ----------------------------------------------------------------------------
+def handle_models() -> dict[str, Any]:
+    cfg = load_settings()
+    has_sk = sklearn_available()
+    available = {m: has_sk and model_path(cfg, m).is_file() for m in ALL_MODELS}
+    summary = load_summary(cfg)
+    best = best_model_info(cfg, summary)
+    if best and best.get("model") not in available:
+        available[best["model"]] = has_sk and model_path(cfg, best["model"]).is_file()
+    return {
+        "sklearn": has_sk,
+        "feature_set": FEATURE_SET,
+        "available": available,
+        "best": best,
+        "config": client_config(cfg),
+    }
+
+
+def handle_predict(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    cfg = load_settings()
+    name = str(payload.get("model") or "auto")
+    feats = payload.get("features") or {}
+    if name == "auto":
+        best = best_model_info(cfg, load_summary(cfg))
+        if not best:
+            return HTTPStatus.NOT_FOUND, {"error": "Belum ada model terbaik. Jalankan src/05_train_models.py."}
+        name = best["model"]
+    if name not in ALL_MODELS and name != "best":
+        return HTTPStatus.BAD_REQUEST, {"error": f"Model tidak dikenal: {name}"}
+    if not sklearn_available():
+        return HTTPStatus.SERVICE_UNAVAILABLE, {"error": "scikit-learn/joblib belum terpasang."}
+    path = model_path(cfg, name)
+    if not path.is_file():
+        return HTTPStatus.NOT_FOUND, {"error": f"File model tidak ada: {path.name}"}
+
+    bundle = load_bundle(path)
+    cols = list(bundle.get("feature_columns") or [])
+    try:
+        row = [float(feats[c]) for c in cols]
+    except (KeyError, TypeError, ValueError):
+        return HTTPStatus.BAD_REQUEST, {"error": f"Fitur wajib: {cols}"}
+    if not all(math.isfinite(v) for v in row):
+        return HTTPStatus.BAD_REQUEST, {"error": "Ada nilai fitur yang tidak valid (NaN/inf)."}
+
+    import numpy as np  # type: ignore
+
+    pipe = bundle["pipeline"]
+    X = np.asarray([row], dtype=float)
+    label = str(pipe.predict(X)[0])
+    proba = {c: (1.0 if c == label else 0.0) for c in CLASSES}
+    if hasattr(pipe, "predict_proba"):
+        try:
+            p = pipe.predict_proba(X)[0]
+            proba = {c: 0.0 for c in CLASSES}
+            for cls, val in zip(pipe.classes_, p):
+                proba[str(cls)] = float(val)
+        except Exception:  # noqa: BLE001  (mis. baseline aturan tanpa probabilitas)
+            pass
+    return HTTPStatus.OK, {"label": label, "proba": proba, "model": bundle.get("model_name", name)}
+
+
+def handle_stats() -> dict[str, Any]:
+    cfg = load_settings()
+    summary = load_summary(cfg)
+    if not summary:
+        return {
+            "available": False,
+            "message": "Laporan evaluasi LOSO belum ada (results/classification_reports/loso_evaluation_summary.json). "
+                       "Jalankan src/05_train_models.py dulu.",
+        }
+    evals = summary.get("evaluations") or {}
+    models = []
+    n_participants = None
+    for name in ALL_MODELS:
+        entry: dict[str, Any] = {"model": name, "display_name": DISPLAY.get(name, name)}
+        found = False
+        for fset in ("calibrated", "raw"):
+            res = (evals.get(fset) or {}).get(name)
+            if not res:
+                continue
+            found = True
+            ss = res.get("subject_summary") or {}
+            ps = res.get("pooled_summary") or {}
+            n_participants = n_participants or ss.get("n_participants")
+            entry["display_name"] = res.get("display_name", entry["display_name"])
+            entry[fset] = {
+                "mean_accuracy": ss.get("mean_accuracy"),
+                "std_accuracy": ss.get("std_accuracy"),
+                "mean_macro_f1": ss.get("mean_macro_f1"),
+                "std_macro_f1": ss.get("std_macro_f1"),
+                "pooled_accuracy": ps.get("accuracy"),
+                "pooled_macro_f1": ps.get("macro_f1"),
+                "confusion_matrix": ps.get("confusion_matrix"),
+                "confusion_matrix_normalized": ps.get("confusion_matrix_normalized"),
+            }
+        if found:
+            models.append(entry)
+    best_cal = best_model_info(cfg, summary)
+    return {
+        "available": bool(models),
+        "message": "" if models else "Laporan evaluasi tidak berisi hasil model.",
+        "generated_at": summary.get("generated_at"),
+        "classes": CLASSES,
+        "n_participants": n_participants,
+        "models": models,
+        "best": {"calibrated": best_cal} if best_cal else {},
+        "comparisons": summary.get("comparisons"),
+    }
+
+
+# ----------------------------------------------------------------------------
+# HTTP
+# ----------------------------------------------------------------------------
+class DemoHandler(BaseHTTPRequestHandler):
+    server_version = "JejegDemo/1.0"
+
+    def log_message(self, fmt: str, *args: Any) -> None:  # lebih tenang: sembunyikan log prediksi
+        if args and "/api/demo/predict" in str(args[0]):
+            return
+        super().log_message(fmt, *args)
+
+    def _json(self, status: int, data: dict[str, Any]) -> None:
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _file(self, path: Path, head_only: bool = False) -> None:
+        ctype, _ = mimetypes.guess_type(str(path))
+        if path.suffix in (".js", ".mjs"):
+            ctype = "application/javascript; charset=utf-8"
+        elif path.suffix == ".css":
+            ctype = "text/css; charset=utf-8"
+        elif path.suffix == ".html":
+            ctype = "text/html; charset=utf-8"
+        data = path.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", ctype or "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "public, max-age=86400" if path.suffix == ".task" else "no-store")
+        self.send_header("Permissions-Policy", "camera=(self)")
+        self.end_headers()
+        if not head_only:
+            try:
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    def _static(self, url_path: str, head_only: bool = False) -> None:
+        if url_path.startswith("/models/mediapipe/"):
+            root = (PROJECT_ROOT / "models" / "mediapipe").resolve()
+            cand = (root / url_path.removeprefix("/models/mediapipe/")).resolve()
+            if root in cand.parents and cand.is_file():
+                self._file(cand, head_only)
+                return
+            self.send_error(HTTPStatus.NOT_FOUND, "Model tidak ditemukan")
+            return
+        rel = url_path.lstrip("/") or "index.html"
+        cand = (DEMO_DIR / rel).resolve()
+        if cand.is_dir():
+            cand = cand / "index.html"
+        if (DEMO_DIR in cand.parents) and cand.is_file() and cand.suffix != ".py":
+            self._file(cand, head_only)
+            return
+        self.send_error(HTTPStatus.NOT_FOUND, "Halaman tidak ditemukan")
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        self._static(urlparse(self.path).path, head_only=True)
+
+    def do_GET(self) -> None:  # noqa: N802
+        path = urlparse(self.path).path
+        try:
+            if path == "/api/demo/models":
+                self._json(HTTPStatus.OK, handle_models())
+                return
+            if path == "/api/demo/stats":
+                self._json(HTTPStatus.OK, handle_stats())
+                return
+        except Exception as exc:  # noqa: BLE001
+            self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            return
+        self._static(path)
+
+    def do_POST(self) -> None:  # noqa: N802
+        if urlparse(self.path).path != "/api/demo/predict":
+            self.send_error(HTTPStatus.NOT_FOUND, "Endpoint tidak dikenal")
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length).decode("utf-8") if length else "{}")
+            status, data = handle_predict(payload)
+            self._json(status, data)
+        except Exception as exc:  # noqa: BLE001
+            self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+
+
+def main(argv: list[str] | None = None) -> int:
+    global PROJECT_ROOT
+    p = argparse.ArgumentParser(description="Server web demo klasifikasi postur (Jejeg).")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", "-p", type=int, default=8001)
+    p.add_argument("--project-root", default=None, help="Root proyek (default: dua folder di atas file ini).")
+    p.add_argument("--open-browser", action="store_true")
+    args = p.parse_args(argv)
+    if args.project_root:
+        PROJECT_ROOT = Path(args.project_root).resolve()
+
+    url = f"http://{args.host}:{args.port}"
+    info = handle_models()
+    ready = [m for m, ok in info["available"].items() if ok]
+    print("=" * 64)
+    print("  JEJEG · WEB DEMO KLASIFIKASI POSTUR")
+    print("=" * 64)
+    print(f"  URL           : {url}")
+    print(f"  Root proyek   : {PROJECT_ROOT}")
+    print(f"  scikit-learn  : {'ada' if info['sklearn'] else 'BELUM terpasang (pakai baseline aturan)'}")
+    print(f"  Model siap    : {', '.join(ready) if ready else '-'}")
+    print(f"  Model terbaik : {(info['best'] or {}).get('display_name', '-')}")
+    print("  Ctrl+C untuk berhenti.")
+    print("=" * 64)
+    server = ThreadingHTTPServer((args.host, args.port), DemoHandler)
+    if args.open_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
