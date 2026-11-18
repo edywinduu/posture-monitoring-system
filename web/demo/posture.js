@@ -13,10 +13,10 @@
 export const CLASSES = ["tegak", "kepala_maju", "membungkuk", "miring"];
 
 export const CLASS_INFO = {
-  tegak:       { name: "Tegak",       kanji: "正",   tip: "Pertahankan. Bahu rileks, pandangan lurus ke layar." },
-  kepala_maju: { name: "Kepala maju", kanji: "前",   tip: "Tarik dagu sedikit ke belakang, jauhkan wajah dari layar." },
-  membungkuk:  { name: "Membungkuk",  kanji: "猫背", tip: "Tegakkan punggung dan tarik bahu ke belakang pelan-pelan." },
-  miring:      { name: "Miring",      kanji: "傾",   tip: "Ratakan bahu dan duduk di tengah kursi." },
+  tegak:       { name: "Tegak",       tip: "Pertahankan. Bahu rileks, pandangan lurus ke layar." },
+  kepala_maju: { name: "Kepala maju", tip: "Tarik dagu sedikit ke belakang, jauhkan wajah dari layar." },
+  membungkuk:  { name: "Membungkuk",  tip: "Tegakkan punggung dan tarik bahu ke belakang pelan-pelan." },
+  miring:      { name: "Miring",      tip: "Ratakan bahu dan duduk di tengah kursi." },
 };
 
 export const FEATURE_NAMES = [
@@ -41,9 +41,11 @@ export const CALIBRATION_METHODS = {
 export const CONFIG = {
   landmarks: { visibility_threshold: 0.5, require_ears: true, min_shoulder_width_px: 30.0, in_frame_margin: 0.0 },
   target_fps: 15.0,
+  // Demo: kalibrasi 10 detik (permintaan tim). Data latih memakai 30 detik (settings.yaml),
+  // tapi acuannya tetap median per fitur, jadi caranya sama.
   calibration_seconds: 10.0,
   calibration: {
-    min_valid_frames: 80,
+    min_valid_frames: 150,
     min_valid_ratio: 0.70,
     ratio_min_reference: 0.10,
     max_mad: {
@@ -183,9 +185,11 @@ export function median(arr) {
 export function computeCalibration(frames, cfg = CONFIG) {
   const cc = cfg.calibration;
   const valid = frames.filter((r) => r.valid);
+  // Minimal frame disesuaikan dengan durasi demo: fps x durasi x rasio minimal (15 x 10 x 0.70 = 105).
+  const minFrames = Math.min(cc.min_valid_frames, Math.floor(cfg.target_fps * cfg.calibration_seconds * cc.min_valid_ratio));
   const ratio = frames.length ? valid.length / frames.length : 0;
   const reasons = [];
-  if (valid.length < cc.min_valid_frames) reasons.push(`Hanya ${valid.length} frame terbaca jelas (minimal ${cc.min_valid_frames}).`);
+  if (valid.length < minFrames) reasons.push(`Hanya ${valid.length} frame terbaca jelas (minimal ${minFrames}).`);
   if (ratio < cc.min_valid_ratio) reasons.push(`Tubuh sering tidak terlihat (${Math.round(ratio * 100)}% frame jelas, minimal ${Math.round(cc.min_valid_ratio * 100)}%).`);
 
   const reference = {}, mad = {};

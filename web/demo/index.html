@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Jejeg · Cek Postur</title>
+  <title>Sikap · Cek Postur</title>
   <meta name="description" content="Demo klasifikasi postur tubuh bagian atas pengguna laptop dari webcam, dengan kalibrasi per pengguna.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -17,7 +17,7 @@
     <form method="dialog" class="consent-inner">
       <div class="consent-head">
         <span class="dot" aria-hidden="true"></span>
-        <span class="mono">同意 · IZIN</span>
+        <span class="mono">IZIN</span>
       </div>
       <h2 id="consentTitle" class="jp-title">Sebelum mulai</h2>
       <p>Web ini memakai kamera laptop untuk membaca posisi kepala dan bahu kamu, lalu menebak postur duduk kamu.</p>
@@ -44,7 +44,7 @@
     <header class="top">
       <div class="brand">
         <div class="brand-meta"><span class="dot" aria-hidden="true"></span><span class="mono">NO.02 · CEK POSTUR</span></div>
-        <h1 class="title">Jejeg <span class="title-kana">ジェジェグ</span></h1>
+        <h1 class="title">Sikap</h1>
       </div>
       <div class="controls">
         <label class="field">
@@ -72,7 +72,7 @@
 
     <!-- ============ UTAMA ============ -->
     <main class="stage">
-      <div class="vertical jp" aria-hidden="true">姿勢をととのえる</div>
+      <div class="vertical" aria-hidden="true"><span class="v-dot"></span><span class="v-line"></span></div>
 
       <section class="camera-col" aria-label="Kamera">
         <div class="camera" id="camera">
@@ -103,7 +103,7 @@
 
       <section class="result-col" aria-label="Hasil" aria-live="polite">
         <div class="now">
-          <span class="kanji jp" id="kanji">・</span>
+          <span class="sun-mark" id="kanji" aria-hidden="true"></span>
           <div class="now-text">
             <span class="mono">SEKARANG</span>
             <p class="now-name" id="nowName">Menunggu kalibrasi</p>
@@ -113,7 +113,7 @@
         </div>
 
         <div class="alert" id="alert" hidden role="alert">
-          <span class="stamp jp" aria-hidden="true">注意</span>
+          <span class="stamp" aria-hidden="true">!</span>
           <div>
             <p class="alert-title" id="alertTitle">Sudah cukup lama membungkuk</p>
             <p class="alert-body" id="alertBody">Tegakkan punggung sebentar.</p>
@@ -144,7 +144,7 @@
 
     <!-- ============ STATISTIK ============ -->
     <details class="stats" id="stats">
-      <summary><span class="mono">統計 · STATISTIK</span><span class="mono">buka ↓</span></summary>
+      <summary><span class="mono">STATISTIK</span><span class="mono">buka ↓</span></summary>
 
       <div class="stats-grid">
         <div class="box">

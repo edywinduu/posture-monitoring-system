@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Jejeg · demo klasifikasi postur
+   Sikap · demo klasifikasi postur
    Gaya poster Jepang minimalis: kertas krem, hijau sage, satu titik merah.
    Ganti warna di :root.
    ========================================================================== */
@@ -70,7 +70,6 @@ select {
 .top { display: flex; align-items: flex-end; gap: 24px; flex-wrap: wrap; }
 .brand-meta { display: flex; align-items: center; gap: 10px; }
 .title { font-family: var(--font-jp); font-weight: 500; font-size: 40px; letter-spacing: .03em; line-height: 1.15; margin-top: 6px; }
-.title-kana { font-size: 14px; color: var(--sage); margin-left: 6px; letter-spacing: .2em; }
 .controls { margin-left: auto; display: flex; gap: 28px; flex-wrap: wrap; }
 .model-note { margin-top: 10px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 .model-note.warn { color: var(--red); }
@@ -82,7 +81,9 @@ select {
   gap: 28px;
   margin-top: 28px;
 }
-.vertical { writing-mode: vertical-rl; letter-spacing: .35em; font-size: 13px; color: var(--ink-soft); }
+.vertical { display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 4px; }
+.v-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--red); }
+.v-line { width: 1px; flex: 1; max-height: 240px; background: var(--line); }
 
 .camera { position: relative; aspect-ratio: 16 / 9; background: var(--ink); overflow: hidden; }
 .camera video, .camera canvas {
@@ -114,12 +115,13 @@ select {
 /* ---------- hasil ---------- */
 .result-col { display: flex; flex-direction: column; gap: 22px; }
 .now { display: flex; gap: 18px; align-items: flex-start; min-height: 150px; }
-.kanji {
-  writing-mode: vertical-rl; font-weight: 700; font-size: 44px; line-height: 1;
-  color: var(--ink); min-width: 48px; transition: color .3s;
+/* lingkaran status: kosong = belum ada, hijau = tegak, merah = berisiko */
+.sun-mark {
+  flex: none; width: 56px; height: 56px; border-radius: 50%;
+  border: 1px solid var(--line); background: transparent; transition: background .3s, border-color .3s;
 }
-.kanji.bad { color: var(--red); }
-.kanji.ok { color: var(--sage); }
+.sun-mark.ok { background: var(--sage); border-color: var(--sage); }
+.sun-mark.bad { background: var(--red); border-color: var(--red); }
 .now-name { font-size: 22px; margin: 4px 0 2px; }
 .tip { margin-top: 12px; font-size: 13.5px; color: var(--sage); max-width: 30ch; }
 .tip.bad { color: var(--red); }
@@ -131,8 +133,7 @@ select {
 }
 .stamp {
   flex: none; width: 48px; height: 48px; display: grid; place-items: center;
-  border: 1.5px solid var(--red); color: var(--red); font-weight: 700; font-size: 14px;
-  writing-mode: vertical-rl; letter-spacing: .1em; transform: rotate(-4deg);
+  border: 1.5px solid var(--red); border-radius: 50%; color: var(--red); font-weight: 700; font-size: 20px;
 }
 .alert-title { font-size: 14.5px; color: var(--red); }
 .alert-body { font-size: 13px; color: var(--ink-soft); }
@@ -189,7 +190,7 @@ table.models .up { color: var(--sage); }
 table.models .down { color: var(--red); }
 
 .cm { display: grid; gap: 2px; font-family: var(--font-mono); font-size: 11px; max-width: 300px; }
-.cm .h { color: var(--ink-soft); display: grid; place-items: center; padding: 4px 0; font-family: var(--font-jp); font-size: 13px; }
+.cm .h { color: var(--ink-soft); display: grid; place-items: center; padding: 4px 0; font-size: 10.5px; text-align: center; }
 .cm .c { aspect-ratio: 1; display: grid; place-items: center; border: 1px solid var(--line); }
 .cm .c.diag { border-color: var(--sage); }
 

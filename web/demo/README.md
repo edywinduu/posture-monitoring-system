@@ -1,4 +1,4 @@
-# Jejeg · Web Demo Klasifikasi Postur (`web/demo/`)
+# Sikap · Web Demo Klasifikasi Postur (`web/demo/`)
 
 Halaman demo tahap akhir penelitian *"Pengaruh Kalibrasi Per Pengguna terhadap Kinerja Klasifikasi
 Postur Tubuh Bagian Atas Pengguna Laptop Berbasis Fitur Geometris MediaPipe Pose"*.
@@ -29,17 +29,16 @@ python web/demo/demo_server.py --port 8001
 
 Buka `http://127.0.0.1:8001`.
 
-- **Model `.joblib`** dimuat langsung dari `models/classifiers/` hasil `src/05_train_models.py`, mencakup:
-  - `best_model_calibrated.joblib` (dipakai oleh pilihan **Otomatis**)
-  - `calibrated_rule_based.joblib`, `calibrated_random_forest.joblib`, `calibrated_svm.joblib`, dan `calibrated_mlp.joblib`
-  Butuh `scikit-learn` dan `joblib` (lihat `requirements.txt`).
+- **Model `.joblib`** dibaca dari `models/classifiers/calibrated_<model>.joblib` hasil
+  `src/05_train_models.py`. Pilihan **Otomatis** memakai model dengan F1 LOSO terbaik
+  (sama seperti `best_model_calibrated.joblib`). Butuh `scikit-learn` dan `joblib` (lihat `requirements.txt`).
 - **Statistik** (tabel perbandingan model, Δ F1 kalibrasi vs mentah, confusion matrix) dibaca dari
   `results/classification_reports/loso_evaluation_summary.json`.
 - Kalau model/scikit-learn belum ada, halaman tetap jalan memakai **baseline aturan ambang**
   dari `config/settings.yaml` (`classification.rule_based.calibrated`), dan keterangannya muncul di bawah judul.
 
-Halaman ini juga dapat dibuka melalui server utama (`web/server.py`) di `http://127.0.0.1:8000/demo/`
-dengan seluruh API model `.joblib` dan statistik LOSO yang sama aktif.
+Halaman ini juga bisa dibuka lewat server perekaman (`web/server.py`) di `/demo/`, tapi di sana
+hanya baseline aturan yang tersedia karena API model ada di `demo_server.py`.
 
 ## Privasi
 

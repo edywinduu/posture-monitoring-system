@@ -1,5 +1,5 @@
 /**
- * Jejeg · web demo klasifikasi postur tubuh bagian atas.
+ * Sikap · web demo klasifikasi postur tubuh bagian atas.
  *
  * Alur: izin -> kamera + MediaPipe Pose -> kalibrasi tegak netral -> klasifikasi 4 kelas real-time.
  * Prediksi memakai model .joblib lewat demo_server.py (/api/demo/predict) bila tersedia;
@@ -49,9 +49,8 @@ const state = {
   lastValidT: 0,
   predictInflight: false,
   lastPredictAt: 0,
-  serverFailCount: 0,
   pendingCal: null,
-  server: { ok: false, available: {}, best: null, models_meta: {}, sklearn: false, message: "" },
+  server: { ok: false, available: {}, best: null, sklearn: false, message: "" },
   current: null,               // { label, proba }
   riskSince: null,
   tegakSince: null,
@@ -72,7 +71,6 @@ dom.consent.addEventListener("cancel", (e) => e.preventDefault()); // wajib dija
 dom.consentCheck.addEventListener("change", () => { dom.consentError.hidden = true; });
 dom.consentAccept.addEventListener("click", () => {
   if (!dom.consentCheck.checked) { dom.consentError.hidden = false; return; }
-  ensureAudioContext();
   dom.consent.close();
   start();
 });
@@ -92,44 +90,18 @@ async function fetchJson(url, opts = {}, timeoutMs = 4000) {
   }
 }
 
-const BASE_OPTION_LABELS = {
-  auto: "Otomatis",
-  random_forest: "Random Forest",
-  svm: "SVM",
-  mlp: "MLP",
-  rule_based: "Baseline aturan",
-};
-
 async function loadServerInfo() {
   try {
     const info = await fetchJson("/api/demo/models");
-    state.server = { ok: true, models_meta: {}, ...info };
-    state.serverFailCount = 0;
+    state.server = { ok: true, ...info };
     if (info.config) mergeConfig(info.config);
   } catch {
-    state.server = { ok: false, available: {}, best: null, models_meta: {}, sklearn: false, message: "server demo tidak aktif" };
+    state.server = { ok: false, available: {}, best: null, sklearn: false, message: "server demo tidak aktif" };
   }
-  const metaMap = state.server.models_meta || {};
   for (const opt of dom.modelSelect.options) {
-    const val = opt.value;
-    const base = BASE_OPTION_LABELS[val] || opt.textContent.replace(/\s*\(.*\)$/, "");
-    if (val === "auto") {
-      const b = state.server.best;
-      if (state.server.ok && b && (state.server.available?.best || state.server.available?.[b.model])) {
-        const f1Txt = typeof b.mean_macro_f1 === "number" ? ` · ${(b.mean_macro_f1 * 100).toFixed(1)}% F1` : "";
-        opt.textContent = `Otomatis (${b.display_name}${f1Txt})`;
-      } else {
-        opt.textContent = "Otomatis (terbaik)";
-      }
-      continue;
-    }
-    const ready = !!state.server.available?.[val];
-    const m = metaMap[val];
-    if (ready && m && typeof m.mean_macro_f1 === "number") {
-      opt.textContent = `${base} (${(m.mean_macro_f1 * 100).toFixed(1)}% F1)`;
-    } else {
-      opt.textContent = base + (ready ? "" : " (belum dilatih)");
-    }
+    if (["auto", "rule_based"].includes(opt.value)) continue;
+    const ready = !!state.server.available?.[opt.value];
+    opt.textContent = opt.textContent.replace(/ \(belum dilatih\)$/, "") + (ready ? "" : " (belum dilatih)");
   }
   updateModelNote();
 }
@@ -143,45 +115,19 @@ function mergeConfig(cfg) {
   }
   if (cfg.rule_based_calibrated) Object.assign(CONFIG.rule_based_calibrated, cfg.rule_based_calibrated);
   if (cfg.target_fps) CONFIG.target_fps = cfg.target_fps;
-  if (cfg.calibration_seconds) CONFIG.calibration_seconds = cfg.calibration_seconds;
-  if (["consent", "loading", "ready"].includes(state.phase) && !state.reference) {
-    dom.calibCount.textContent = `0 / ${Math.round(CONFIG.calibration_seconds)}`;
-  }
 }
 
 /** Model yang benar-benar dipakai untuk pilihan dropdown saat ini. */
 function resolveModel() {
   const choice = dom.modelSelect.value;
   const s = state.server;
-  const meta = (s.models_meta || {})[choice];
+  if (choice === "rule_based") return { kind: "rule", name: "rule_based", label: "Baseline aturan" };
   if (choice === "auto") {
-    if (s.ok && (s.available?.best || (s.best && s.available?.[s.best.model]))) {
-      const bestMeta = s.best || {};
-      return {
-        kind: "server",
-        name: "auto",
-        label: bestMeta.display_name || "Model terbaik",
-        artifact: bestMeta.path ? bestMeta.path.split("/").pop() : "best_model_calibrated.joblib",
-        meta: bestMeta,
-      };
-    }
-    return { kind: "rule", name: "rule_based", label: "Baseline aturan (lokal)", fallback: true };
+    if (s.ok && s.best && s.available?.[s.best.model]) return { kind: "server", name: "auto", label: s.best.display_name };
+    return { kind: "rule", name: "rule_based", label: "Baseline aturan", fallback: true };
   }
-  if (s.ok && s.available?.[choice]) {
-    return {
-      kind: "server",
-      name: choice,
-      label: (meta && meta.display_name) || BASE_OPTION_LABELS[choice] || choice,
-      artifact: (meta && meta.path) ? meta.path.split("/").pop() : `calibrated_${choice}.joblib`,
-      meta,
-    };
-  }
-  return {
-    kind: "rule",
-    name: "rule_based",
-    label: "Baseline aturan (lokal)",
-    fallback: choice !== "rule_based" || s.ok,
-  };
+  if (s.ok && s.available?.[choice]) return { kind: "server", name: choice, label: dom.modelSelect.selectedOptions[0].textContent };
+  return { kind: "rule", name: "rule_based", label: "Baseline aturan", fallback: true };
 }
 
 function updateModelNote() {
@@ -189,17 +135,18 @@ function updateModelNote() {
   const s = state.server;
   let text;
   if (m.kind === "server") {
-    const f1 = m.meta && typeof m.meta.mean_macro_f1 === "number"
-      ? ` · F1 LOSO ${(m.meta.mean_macro_f1 * 100).toFixed(1)}%` : "";
-    const art = m.artifact ? ` (${m.artifact})` : "";
-    text = `memakai ${m.label}${art} · fitur terkalibrasi${f1}`;
+    const best = s.best && dom.modelSelect.value === "auto"
+      ? ` · F1 LOSO ${(s.best.mean_macro_f1 * 100).toFixed(1)}%` : "";
+    text = `memakai ${m.label} · fitur terkalibrasi${best}`;
   } else if (m.fallback) {
-    const why = !s.ok ? "server model tidak aktif"
-      : !s.sklearn ? "scikit-learn belum terpasang"
-      : "model .joblib belum tersedia (jalankan src/05_train_models.py)";
+    const anyTrained = Object.values(s.trained || {}).some(Boolean);
+    const why = !s.ok ? "server demo tidak aktif"
+      : !anyTrained ? "model RF/SVM/MLP belum dilatih"
+      : !s.sklearn ? "model sudah ada, tapi scikit-learn belum terpasang di Python ini"
+      : "model pilihan ini belum dilatih";
     text = `${why} · sementara memakai baseline aturan dari settings.yaml`;
   } else {
-    text = "memakai baseline aturan ambang lokal · fitur terkalibrasi";
+    text = "memakai baseline aturan ambang · fitur terkalibrasi";
   }
   dom.modelNote.textContent = text;
   dom.modelNote.classList.toggle("warn", !!m.fallback);
@@ -207,11 +154,7 @@ function updateModelNote() {
 
 dom.modelSelect.addEventListener("change", () => {
   state.smoother.reset();
-  if (!state.server.ok) {
-    loadServerInfo();
-  } else {
-    updateModelNote();
-  }
+  updateModelNote();
 });
 
 /* ====================================================================== */
@@ -392,7 +335,6 @@ function draw(map, W, H) {
 /* ====================================================================== */
 dom.btnCalibrate.addEventListener("click", () => {
   if (!["ready", "running", "paused"].includes(state.phase) && !dom.calibReasons.childElementCount) return;
-  ensureAudioContext();
   state.reference = null;
   state.calibFrames = [];
   state.smoother.reset();
@@ -416,7 +358,7 @@ function tickCountdown(t) {
   if (t >= state.countdownEnd) {
     state.phase = "calibrating";
     state.calibStart = t;
-    dom.calibLabel.textContent = "測定中 · KALIBRASI";
+    dom.calibLabel.textContent = "KALIBRASI · TAHAN POSISI";
     dom.calibHint.textContent = "Tahan posisi tegak. Jangan banyak bergerak sampai garis penuh.";
   }
 }
@@ -486,55 +428,13 @@ async function requestServerPrediction(t, cal, modelName) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ model: modelName, features: cal }),
     }, 2000);
-    state.serverFailCount = 0;
     if (res && res.label) state.smoother.push(t, res.proba || oneHot(res.label));
   } catch (err) {
-    state.serverFailCount += 1;
-    state.smoother.push(t, oneHot(ruleBasedPredict(cal)));
-    if (state.serverFailCount >= 3) {
-      console.warn("Prediksi server gagal berulang kali, beralih ke baseline aturan lokal:", err);
-      state.server.ok = false;
-      updateModelNote();
-    }
+    console.warn("Prediksi server gagal, beralih ke baseline aturan:", err);
+    state.server.ok = false;
+    updateModelNote();
   } finally {
     state.predictInflight = false;
-  }
-}
-
-let audioCtx = null;
-
-function ensureAudioContext() {
-  try {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return null;
-    if (!audioCtx) audioCtx = new Ctx();
-    if (audioCtx.state === "suspended") audioCtx.resume();
-    return audioCtx;
-  } catch {
-    return null;
-  }
-}
-
-function playAlertBeep() {
-  const ctx = ensureAudioContext();
-  if (!ctx) return;
-  try {
-    const now = ctx.currentTime;
-    [0, 0.18].forEach((offset) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(880, now + offset);
-      gain.gain.setValueAtTime(0.0001, now + offset);
-      gain.gain.exponentialRampToValueAtTime(0.25, now + offset + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + 0.13);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + offset);
-      osc.stop(now + offset + 0.14);
-    });
-  } catch {
-    // Abaikan jika perangkat audio tidak tersedia
   }
 }
 
@@ -558,7 +458,6 @@ function updateRisk(t) {
       dom.alertTitle.textContent = `Sudah ${limit} detik ${info.name.toLowerCase()}`;
       dom.alertBody.textContent = info.tip;
       dom.alert.hidden = false;
-      playAlertBeep();
     }
   } else if (label === "tegak") {
     if (state.tegakSince === null) state.tegakSince = t;
@@ -583,8 +482,7 @@ function buildBars() {
 
 function setNow(label, text, timer = "—") {
   const info = label ? CLASS_INFO[label] : null;
-  dom.kanji.textContent = info ? info.kanji : "・";
-  dom.kanji.className = "kanji jp" + (info ? (label === "tegak" ? " ok" : " bad") : "");
+  dom.kanji.className = "sun-mark" + (info ? (label === "tegak" ? " ok" : " bad") : "");
   dom.nowName.textContent = info ? info.name : text;
   dom.nowTimer.textContent = timer;
   dom.nowTip.textContent = info ? info.tip : (text === "Tubuh tidak terbaca"
@@ -691,7 +589,7 @@ dom.btnPause.addEventListener("click", () => {
 /* ====================================================================== */
 /* 8. Statistik evaluasi model (dari laporan LOSO)                        */
 /* ====================================================================== */
-const LABEL_SHORT = { tegak: "正", kepala_maju: "前", membungkuk: "猫背", miring: "傾" };
+const LABEL_SHORT = { tegak: "Tegak", kepala_maju: "K. maju", membungkuk: "Bungkuk", miring: "Miring" };
 const pct1 = (v) => (typeof v === "number" ? `${(v * 100).toFixed(1)}` : "—");
 
 async function loadStats() {
