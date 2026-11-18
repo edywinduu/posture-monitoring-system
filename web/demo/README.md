@@ -24,8 +24,10 @@ Folder ini terpisah dari web perekaman data (`web/index.html`) dan tidak menguba
 Dari root proyek:
 
 ```powershell
-python web/demo/demo_server.py --port 8001
+.\.venv\Scripts\python.exe web/demo/demo_server.py --port 8001
 ```
+
+(Atau jalankan `python web/demo/demo_server.py --port 8001`; server otomatis beralih ke `.venv` proyek bila tersedia.)
 
 Buka `http://127.0.0.1:8001`.
 
