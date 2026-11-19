@@ -254,6 +254,158 @@ export class Smoother {
   }
 }
 
+function generateSessionId() {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID();
+  }
+  const rand = Math.random().toString(36).slice(2, 10);
+  return `ses_${Date.now()}_${rand}`;
+}
+
+/** Pelacak sesi pemantauan in-memory untuk metrik perilaku dan ekspor JSON. */
+export class SessionTracker {
+  constructor(classes = CLASSES) {
+    this.classes = [...classes];
+    this.reset();
+  }
+
+  reset() {
+    this.sessionId = null;
+    this.startTime = null;
+    this.endTime = null;
+    this.active = false;
+    this.calibrationBaseline = null;
+    this.startT = 0;
+    this.bucketT = 0;
+    this.bucketVotes = {};
+    this.seconds = Object.fromEntries([...this.classes, "none"].map((c) => [c, 0]));
+    this.timeline = [];
+    this.totalTransitions = 0;
+    this.lastClass = null;
+    this.currentBadStreakSec = 0;
+    this.maxConsecutiveBadPostureSec = 0;
+    this.confidenceSum = 0;
+    this.confidenceCount = 0;
+    this.classConfidenceSum = Object.fromEntries(this.classes.map((c) => [c, 0]));
+    this.classConfidenceCount = Object.fromEntries(this.classes.map((c) => [c, 0]));
+  }
+
+  startSession(calibrationBaseline = {}, tNow = performance.now() / 1000, nowDate = new Date()) {
+    this.reset();
+    this.sessionId = generateSessionId();
+    this.startTime = nowDate.toISOString();
+    this.calibrationBaseline = calibrationBaseline ? { ...calibrationBaseline } : {};
+    this.active = true;
+    this.startT = tNow;
+    this.bucketT = tNow;
+    return this.sessionId;
+  }
+
+  resumeTiming(tNow = performance.now() / 1000) {
+    this.bucketVotes = {};
+    this.bucketT = tNow;
+  }
+
+  _commitBucket(tNow) {
+    const entries = Object.entries(this.bucketVotes);
+    if (!entries.length) {
+      this.bucketVotes = {};
+      this.bucketT += 1;
+      if (tNow - this.bucketT > 1) this.bucketT = tNow;
+      return false;
+    }
+    const winner = entries.sort((a, b) => b[1] - a[1])[0][0];
+    this.timeline.push(winner);
+    this.seconds[winner] = (this.seconds[winner] || 0) + 1;
+
+    if (winner !== "none") {
+      if (this.lastClass !== null && this.lastClass !== winner) {
+        this.totalTransitions += 1;
+      }
+      this.lastClass = winner;
+    }
+
+    if (winner !== "tegak" && winner !== "none") {
+      this.currentBadStreakSec += 1;
+      if (this.currentBadStreakSec > this.maxConsecutiveBadPostureSec) {
+        this.maxConsecutiveBadPostureSec = this.currentBadStreakSec;
+      }
+    } else if (winner === "tegak") {
+      this.currentBadStreakSec = 0;
+    }
+
+    this.bucketVotes = {};
+    this.bucketT += 1;
+    if (tNow - this.bucketT > 1) this.bucketT = tNow;
+    return true;
+  }
+
+  update(tNow, current) {
+    if (!this.active) return false;
+    const label = current && current.label ? current.label : "none";
+    this.bucketVotes[label] = (this.bucketVotes[label] || 0) + 1;
+
+    if (current && label !== "none" && current.proba) {
+      const conf = current.proba[label];
+      if (typeof conf === "number" && Number.isFinite(conf)) {
+        this.confidenceSum += conf;
+        this.confidenceCount += 1;
+        if (label in this.classConfidenceSum) {
+          this.classConfidenceSum[label] += conf;
+          this.classConfidenceCount[label] += 1;
+        }
+      }
+    }
+
+    if (tNow - this.bucketT < 1) return false;
+    return this._commitBucket(tNow);
+  }
+
+  buildSummary(nowDate = new Date()) {
+    const distSec = {};
+    const distPct = {};
+    const avgConfPerClass = {};
+    const readSec = this.classes.reduce((acc, c) => acc + (this.seconds[c] || 0), 0);
+    const totalSec = readSec + (this.seconds.none || 0);
+
+    for (const c of this.classes) {
+      distSec[c] = this.seconds[c] || 0;
+      distPct[c] = readSec ? Number(((distSec[c] / readSec) * 100).toFixed(2)) : 0.0;
+      const cc = this.classConfidenceCount[c] || 0;
+      avgConfPerClass[c] = cc ? Number((this.classConfidenceSum[c] / cc).toFixed(4)) : 0.0;
+    }
+
+    const avgConf = this.confidenceCount
+      ? Number((this.confidenceSum / this.confidenceCount).toFixed(4))
+      : 0.0;
+
+    return {
+      session_id: this.sessionId,
+      start_time: this.startTime,
+      end_time: this.endTime || nowDate.toISOString(),
+      total_duration_seconds: totalSec,
+      calibration_baseline: this.calibrationBaseline ? { ...this.calibrationBaseline } : {},
+      behavioral_summary: {
+        distribution_seconds: distSec,
+        distribution_percentage: distPct,
+        total_transitions: this.totalTransitions,
+        max_consecutive_bad_posture_sec: this.maxConsecutiveBadPostureSec,
+        average_confidence: avgConf,
+        average_confidence_per_class: avgConfPerClass,
+      },
+    };
+  }
+
+  finishSession(nowDate = new Date()) {
+    if (this.timeline.length === 0 && Object.keys(this.bucketVotes).length > 0) {
+      this._commitBucket(this.bucketT + 1);
+    }
+    this.active = false;
+    this.endTime = nowDate.toISOString();
+    return this.buildSummary(nowDate);
+  }
+}
+
 export function oneHot(label) {
   return Object.fromEntries(CLASSES.map((c) => [c, c === label ? 1 : 0]));
 }

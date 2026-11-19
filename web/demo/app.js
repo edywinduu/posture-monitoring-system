@@ -8,7 +8,7 @@
 import {
   CLASSES, CLASS_INFO, CONFIG,
   landmarksToMap, computeFeatures, computeCalibration, applyCalibration,
-  ruleBasedPredict, Smoother, oneHot,
+  ruleBasedPredict, Smoother, SessionTracker, oneHot,
   landmarksToDrawMap, framingHint, UPPER_BODY_NAMES, UPPER_BODY_CONNECTIONS, CORE_CONNECTIONS,
 } from "./posture.js";
 
@@ -27,7 +27,7 @@ const dom = {
   modelSelect: $("modelSelect"), alertSelect: $("alertSelect"), modelNote: $("modelNote"),
   video: $("video"), overlay: $("overlay"), cameraMsg: $("cameraMsg"), cameraMsgText: $("cameraMsgText"), camHint: $("camHint"),
   calibLabel: $("calibLabel"), calibCount: $("calibCount"), calibFill: $("calibFill"), calibHint: $("calibHint"), calibReasons: $("calibReasons"),
-  btnCalibrate: $("btnCalibrate"), btnPause: $("btnPause"),
+  btnCalibrate: $("btnCalibrate"), btnPause: $("btnPause"), btnStop: $("btnStop"), btnDownloadJson: $("btnDownloadJson"),
   kanji: $("kanji"), nowName: $("nowName"), nowTimer: $("nowTimer"), nowTip: $("nowTip"),
   alert: $("alert"), alertTitle: $("alertTitle"), alertBody: $("alertBody"),
   bars: $("bars"), ribbon: $("ribbon"), sessionSummary: $("sessionSummary"),
@@ -57,7 +57,8 @@ const state = {
   tegakSince: null,
   alertShown: false,
   alerts: 0,
-  session: { start: 0, seconds: Object.fromEntries([...CLASSES, "none"].map((k) => [k, 0])), timeline: [], bucketT: 0, bucketVotes: {} },
+  tracker: new SessionTracker(),
+  lastSessionReport: null,
   stats: null,
 };
 
@@ -412,6 +413,8 @@ dom.btnCalibrate.addEventListener("click", () => {
   dom.btnCalibrate.disabled = true;
   dom.btnPause.disabled = true;
   dom.btnPause.textContent = "Jeda";
+  dom.btnStop.disabled = true;
+  dom.btnDownloadJson.hidden = true;
   state.countdownEnd = performance.now() / 1000 + COUNTDOWN_S;
   state.phase = "countdown";
   dom.calibLabel.textContent = "BERSIAP · DUDUK TEGAK";
@@ -454,12 +457,11 @@ function tickCalibration(t, feat) {
   state.reference = calib.reference;
   state.phase = "running";
   state.lastValidT = t;
-  if (!state.session.start) { state.session.start = t; state.session.bucketT = t; }
   dom.calibLabel.textContent = "KALIBRASI SELESAI";
   dom.calibCount.textContent = `${calib.n_valid} frame`;
   dom.calibHint.textContent = "Postur tegak kamu sudah jadi acuan. Sekarang duduk seperti biasa.";
   dom.btnCalibrate.textContent = "Kalibrasi ulang";
-  dom.btnPause.disabled = false;
+  startSession(calib.reference, t);
 }
 
 /* ====================================================================== */
@@ -480,7 +482,10 @@ function tickRunning(t, feat) {
   const bodyLost = t - state.lastValidT > NO_BODY_GRACE_S;
   if (bodyLost) state.smoother.reset();
   state.current = bodyLost ? null : state.smoother.current();
-  recordSession(t, state.current ? state.current.label : "none");
+  if (state.tracker.update(t, state.current)) {
+    drawRibbon();
+    renderSessionStats();
+  }
   updateRisk(t);
   render(t, bodyLost);
 }
@@ -624,19 +629,62 @@ function render(t, bodyLost) {
   }
 }
 
-/* ---------- riwayat per detik ---------- */
-function recordSession(t, label) {
-  const s = state.session;
-  s.bucketVotes[label] = (s.bucketVotes[label] || 0) + 1;
-  if (t - s.bucketT < 1) return;
-  const winner = Object.entries(s.bucketVotes).sort((a, b) => b[1] - a[1])[0][0];
-  s.timeline.push(winner);
-  s.seconds[winner] += 1;
-  s.bucketVotes = {};
-  s.bucketT += 1;
-  if (t - s.bucketT > 1) s.bucketT = t; // setelah jeda, jangan mengejar detik yang hilang
+/* ---------- riwayat & pelacakan sesi ---------- */
+function startSession(reference, t = performance.now() / 1000) {
+  state.tracker.startSession(reference, t);
+  state.alerts = 0;
+  state.lastSessionReport = null;
+  dom.btnPause.disabled = false;
+  dom.btnPause.textContent = "Jeda";
+  dom.btnStop.disabled = false;
+  dom.btnDownloadJson.hidden = true;
   drawRibbon();
   renderSessionStats();
+}
+
+function downloadSessionJson(report = state.lastSessionReport) {
+  if (!report) return;
+  const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${report.session_id || `session_${Date.now()}`}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function finishSession({ sendToServer = true, download = false } = {}) {
+  const report = state.tracker.finishSession();
+  state.lastSessionReport = report;
+  state.phase = "ready";
+  state.current = null;
+  state.smoother.reset();
+  resetRisk();
+  dom.btnPause.disabled = true;
+  dom.btnPause.textContent = "Jeda";
+  dom.btnStop.disabled = true;
+  dom.btnDownloadJson.hidden = false;
+  dom.calibLabel.textContent = "SESI SELESAI";
+  dom.calibHint.textContent = "Ringkasan sesi siap. Klik Unduh JSON untuk menyimpan metadata atau Kalibrasi ulang untuk sesi baru.";
+  setNow(null, "Sesi selesai", `${fmtDur(report.total_duration_seconds)} · klik Unduh JSON`);
+  drawRibbon();
+  renderSessionStats();
+
+  if (sendToServer && state.server.ok) {
+    try {
+      await fetchJson("/api/demo/session-summary", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(report),
+      }, 4000);
+    } catch (err) {
+      console.warn("Gagal menyimpan ringkasan sesi ke server:", err);
+    }
+  }
+  if (download) downloadSessionJson(report);
+  return report;
 }
 
 function drawRibbon() {
@@ -644,7 +692,7 @@ function drawRibbon() {
   const w = c.clientWidth || 600;
   if (c.width !== w) c.width = w;
   const g = c.getContext("2d");
-  const tl = state.session.timeline;
+  const tl = state.tracker.timeline;
   g.clearRect(0, 0, c.width, c.height);
   if (!tl.length) return;
   const n = Math.max(tl.length, 60);
@@ -661,17 +709,29 @@ function fmtDur(sec) {
 }
 
 function renderSessionStats() {
-  const s = state.session.seconds;
-  const total = Object.values(s).reduce((a, b) => a + b, 0);
-  const read = total - s.none;
-  const pct = (k) => (read ? Math.round((s[k] / read) * 100) : 0);
+  const tr = state.tracker;
+  const report = state.lastSessionReport && !tr.active ? state.lastSessionReport : tr.buildSummary();
+  const bs = report.behavioral_summary;
+  const s = tr.seconds;
+  const total = report.total_duration_seconds;
+  const read = total - (s.none || 0);
+  const pct = (k) => (bs.distribution_percentage[k] ?? 0);
+  const confPct = (v) => (v > 0 ? `${(v * 100).toFixed(1)}%` : "—");
+
   dom.sessionSummary.textContent = total
-    ? `${fmtDur(total)} · tegak ${pct("tegak")}% · ${state.alerts} peringatan`
+    ? `${fmtDur(total)} · tegak ${Math.round(pct("tegak"))}% · ${state.alerts} peringatan`
     : "belum ada data";
   dom.sessionStats.innerHTML = [
+    ["ID Sesi", report.session_id || "—"],
     ["Lama sesi", fmtDur(total)],
-    ...CLASSES.map((c) => [CLASS_INFO[c].name, `${pct(c)}%`]),
-    ["Tidak terbaca", fmtDur(s.none)],
+    ...CLASSES.map((c) => [
+      CLASS_INFO[c].name,
+      `${fmtDur(bs.distribution_seconds[c])} (${pct(c).toFixed(1)}%) · conf ${confPct(bs.average_confidence_per_class[c])}`,
+    ]),
+    ["Tidak terbaca", fmtDur(s.none || 0)],
+    ["Transisi postur", `${bs.total_transitions} kali`],
+    ["Postur buruk terlama", fmtDur(bs.max_consecutive_bad_posture_sec)],
+    ["Rata-rata confidence", confPct(bs.average_confidence)],
     ["Peringatan", String(state.alerts)],
     ["Model", resolveModel().label],
   ].map(([k, v]) => `<dt>${k}</dt><dd>${escapeHtml(v)}</dd>`).join("");
@@ -681,7 +741,7 @@ function renderSessionStats() {
     : "";
 }
 
-/* ---------- jeda ---------- */
+/* ---------- jeda, akhiri, & unduh ---------- */
 dom.btnPause.addEventListener("click", () => {
   if (state.phase === "running") {
     state.phase = "paused";
@@ -691,11 +751,24 @@ dom.btnPause.addEventListener("click", () => {
   } else if (state.phase === "paused") {
     state.phase = "running";
     state.lastValidT = performance.now() / 1000;
-    state.session.bucketT = state.lastValidT;
+    state.tracker.resumeTiming(state.lastValidT);
     state.smoother.reset();
     dom.btnPause.textContent = "Jeda";
   }
 });
+
+dom.btnStop.addEventListener("click", () => {
+  if (["running", "paused"].includes(state.phase)) finishSession();
+});
+
+dom.btnDownloadJson.addEventListener("click", () => downloadSessionJson());
+
+window.postureSession = {
+  startSession,
+  finishSession,
+  downloadSessionJson,
+  getSummary: () => state.tracker.buildSummary(),
+};
 
 /* ====================================================================== */
 /* 8. Statistik evaluasi model (dari laporan LOSO)                        */

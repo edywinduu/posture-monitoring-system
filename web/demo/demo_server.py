@@ -26,8 +26,10 @@ import argparse
 import json
 import math
 import mimetypes
+import re
 import sys
 import threading
+import time
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -372,6 +374,24 @@ def handle_stats() -> dict[str, Any]:
     }
 
 
+def handle_session_summary(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    if not isinstance(payload, dict):
+        return HTTPStatus.BAD_REQUEST, {"error": "Payload harus berupa objek JSON."}
+    raw_id = str(payload.get("session_id") or "").strip()
+    if not raw_id or not isinstance(payload.get("behavioral_summary"), dict):
+        return HTTPStatus.BAD_REQUEST, {"error": "Field wajib: session_id dan behavioral_summary."}
+    safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", raw_id).strip("_.") or f"session_{int(time.time())}"
+    out_dir = PROJECT_ROOT / "results" / "logs" / "sessions"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f"{safe_id}.json"
+    out_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    return HTTPStatus.OK, {
+        "ok": True,
+        "session_id": safe_id,
+        "saved_path": str(out_path.relative_to(PROJECT_ROOT)).replace("\\", "/"),
+    }
+
+
 # ----------------------------------------------------------------------------
 # HTTP
 # ----------------------------------------------------------------------------
@@ -452,13 +472,17 @@ class DemoHandler(BaseHTTPRequestHandler):
         self._static(path)
 
     def do_POST(self) -> None:  # noqa: N802
-        if urlparse(self.path).path != "/api/demo/predict":
+        path = urlparse(self.path).path
+        if path not in ("/api/demo/predict", "/api/demo/session-summary"):
             self.send_error(HTTPStatus.NOT_FOUND, "Endpoint tidak dikenal")
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
             payload = json.loads(self.rfile.read(length).decode("utf-8") if length else "{}")
-            status, data = handle_predict(payload)
+            if path == "/api/demo/session-summary":
+                status, data = handle_session_summary(payload)
+            else:
+                status, data = handle_predict(payload)
             self._json(status, data)
         except Exception as exc:  # noqa: BLE001
             self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})

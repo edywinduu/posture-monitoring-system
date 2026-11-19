@@ -1,412 +1,170 @@
-# Pipeline Data Penelitian Klasifikasi Postur Tubuh Bagian Atas Pengguna Laptop
+# Sistem Klasifikasi & Pemantauan Postur Kerja Laptop
 
-Repositori ini berisi implementasi pipeline akuisisi data, ekstraksi fitur geometris berbasis **MediaPipe Pose**, kalibrasi individual per pengguna, manajemen *staging*, serta validasi dataset untuk penelitian:
+Implementasi lengkap *pipeline* penelitian dan aplikasi web real-time untuk mengklasifikasikan **4 kelas postur tubuh bagian atas** (`tegak`, `kepala_maju`, `membungkuk`, `miring`) menggunakan **5 fitur geometris MediaPipe Pose**, dengan evaluasi dampak kalibrasi netral per pengguna pada skema **Leave-One-Subject-Out (LOSO)** 20 partisipan (45.189 frame valid).
 
-> **“Pengaruh Kalibrasi Per Pengguna terhadap Kinerja Klasifikasi Postur Tubuh Bagian Atas Pengguna Laptop Berbasis Fitur Geometris MediaPipe Pose.”**
-
----
-
-## 1. Tujuan Penelitian dan Ruang Lingkup Pipeline
-
-* **Empat kelas postur target:** `tegak`, `kepala_maju`, `membungkuk`, dan `miring`.
-* **Target partisipan:** sekitar 20 partisipan utama, diawali dengan uji coba (*pilot*) pada 2–3 partisipan menggunakan protokol yang sama.
-* **Ruang lingkup tahap ini:** menghasilkan dataset CSV fitur mentah (`dataset_features_raw.csv`) dan fitur terkalibrasi (`dataset_features_calibrated.csv`) yang valid, konsisten, dapat ditelusuri (*traceable*), bebas kebocoran data (*data leakage*), dan siap dievaluasi menggunakan skema **Leave-One-Subject-Out (LOSO)**.
-* **Batas ruang lingkup saat ini:** pelatihan model klasifikasi (*Random Forest*, *SVM*, *MLP*) **belum dilakukan** pada tahap ini dan baru akan dikerjakan setelah pipeline data serta uji pilot disetujui.
+> **Topik Penelitian:** *Pengaruh Kalibrasi Per Pengguna terhadap Kinerja Klasifikasi Postur Tubuh Bagian Atas Pengguna Laptop Berbasis Fitur Geometris MediaPipe Pose.*
 
 ---
 
-## 2. Struktur Folder dan Fungsi Setiap File
+## 1. Alur Lengkap Proyek (End-to-End Pipeline)
 
 ```text
-posture-monitoring-system/
-├── config/
-│   └── settings.yaml                 # Konfigurasi terpusat (ambang, durasi, FPS, path, versi)
-├── data/
-│   ├── raw_videos/                   # Input video Mode B per partisipan (data/raw_videos/P001/*.mp4)
-│   ├── staging/                      # Penyimpanan sementara per sesi sebelum lulus validasi
-│   ├── processed_csv/
-│   │   ├── participants/             # CSV final & referensi kalibrasi per partisipan/sesi
-│   │   ├── dataset_features_raw.csv        # Dataset gabungan fitur mentah (hanya sesi finalized)
-│   │   └── dataset_features_calibrated.csv # Dataset gabungan fitur terkalibrasi (hanya sesi finalized)
-│   └── manifests/
-│       └── sessions/                 # Manifest JSON pelacakan status & audit per sesi (P001_S001.json)
-├── models/
-│   └── mediapipe/                    # Bundel model MediaPipe PoseLandmarker (.task)
-├── results/
-│   ├── logs/                         # Log diagnostik
-│   └── validation_reports/           # Laporan validasi sesi & dataset (.md dan .json)
-├── src/
-│   ├── 01_collect_data.py            # Mode A: Akuisisi langsung menggunakan webcam (OpenCV GUI)
-│   ├── 02_extract_features.py        # Mode B: Impor & ekstraksi fitur dari 4 video per partisipan
-│   ├── 03_validate_dataset.py        # CLI pemeriksaan sesi, rebuild idempoten, & validasi dataset
-│   └── 04_realtime_app.py            # Aplikasi inspeksi geometri & kalibrasi real-time (tanpa classifier palsu)
-├── utils/
-│   ├── __init__.py
-│   ├── config.py                     # Pemuat & validator config/settings.yaml + pencatat hash SHA-256
-│   ├── schema.py                     # Kontrak tunggal nama kelas, fitur, dan skema kolom CSV
-│   ├── geometry.py                   # Ekstraksi 5 fitur geometris & pemeriksaan kualitas landmark
-│   ├── calibration.py                # Perhitungan referensi median/MAD & transformasi fitur terkalibrasi
-│   ├── pose_estimator.py             # Pembungkus MediaPipe Tasks API (PoseLandmarker mode VIDEO)
-│   ├── video_processing.py           # Sampler FPS, perekam segmen bersama, & pembaca video Mode B
-│   ├── session.py                    # Penulisan atomik, staging, manifest, & finalisasi idempoten
-│   ├── pipeline.py                   # Orkestrasi end-to-end Mode B (1 atau banyak partisipan)
-│   ├── validation.py                 # Aturan validasi skema, kebocoran kalibrasi, & distribusi kelas
-│   └── drawing.py                    # Visualisasi landmark & HUD OpenCV
-├── tests/
-│   ├── conftest.py                   # Fixture pytest (seluruh data uji bersifat SINTETIS di tmp_path)
-│   ├── test_geometry.py              # Unit test rumus geometri & penolakan landmark tidak valid
-│   ├── test_calibration.py           # Unit test referensi median, MAD, & transformasi kalibrasi
-│   ├── test_validation.py            # Unit test validasi skema, duplikasi, NaN/Inf, & reproduksibilitas
-│   ├── test_data_pipeline.py         # Unit test staging, idempotensi finalisasi, & mesin status webcam
-│   └── test_video_processing.py      # Unit test pemisahan kalibrasi/sampel video & penanganan video rusak
-├── requirements.txt
-├── pytest.ini
-├── .gitignore
-└── README.md
+[1. Akuisisi Data] ──▶ [2. Validasi & Rebuild] ──▶ [3. Latih & Evaluasi LOSO] ──▶ [4. Aplikasi Web Real-Time]
+  Webcam / Video /        data/staging/ ──▶            RAW vs CALIBRATED            Kalibrasi 10s -> Klasifikasi
+  Web Recorder             data/processed_csv/          (4 Model, 20-Fold)          -> Peringatan "Biip" -> Ekspor JSON
 ```
+
+1. **Tahap 1 — Akuisisi Data & Ekstraksi Fitur**
+   * Mendukung 3 jalur perekaman: **Mode A** Webcam OpenCV (`src/01_collect_data.py`), **Mode B** Video 4 kelas (`src/02_extract_features.py`), dan **Web Recorder** (`web/server.py`, dengan skrip migrasi skema `scripts/migrate_1_0_0_to_1_1_0.py` ke `schema_version 1.1.0`).
+   * Protokol dataset penelitian menggunakan **kalibrasi netral 30 detik** (`median` + kontrol stabilitas `MAD`) yang dipisahkan secara ketat dari sampel berlabel untuk mencegah kebocoran data (*data leakage*).
+2. **Tahap 2 — Audit, Validasi, & Pembangunan Dataset Final**
+   * Data sementara berada di `data/staging/` hingga lulus seluruh aturan validasi (`utils/validation.py`, `src/03_validate_dataset.py`).
+   * Hanya sesi berstatus `finalized` (saat ini **20 partisipan, 45.189 frame**) yang digabungkan secara idempoten menjadi `dataset_features_raw.csv` dan `dataset_features_calibrated.csv` di `data/processed_csv/`.
+3. **Tahap 3 — Pelatihan Model & Evaluasi 20-Fold LOSO (`src/05_train_models.py`)**
+   * Membandingkan skenario fitur **Mentah (`raw_*`)** vs **Terkalibrasi (`cal_*`)** pada 4 model dengan *StandardScaler* yang di-*fit* khusus pada data latih per fold:
+     * **Rule-Based Baseline**, **Random Forest**, **SVM (RBF)**, dan **MLP Neural Net**.
+   * Seluruh artefak model (`.joblib`) disimpan ke `models/classifiers/` dan laporan metrik ke `results/classification_reports/loso_evaluation_report.md`.
+4. **Tahap 4 — Aplikasi Web Pemantauan Real-Time & Pelacakan Perilaku (`web/demo/`)**
+   * Berjalan lewat `web/demo/demo_server.py` (atau rute `/demo/` pada `web/server.py`) menggunakan MediaPipe Pose di browser + inferensi server `.joblib`.
+   * **Alur aplikasi:** Izin kamera → **kalibrasi netral 10 detik** (didahului hitung mundur 3 detik, minimal 80 frame valid) → inisialisasi sesi (`startSession()`) → klasifikasi real-time dengan peringatan visual & suara **"biip"** → akumulasi metrik perilaku in-memory (`SessionTracker`) → rekap & **Unduh JSON** (`finishSession()` / `POST /api/demo/session-summary`).
 
 ---
 
-## 3. Persyaratan Python dan Instalasi pada Windows
+## 2. Ringkasan Hasil Evaluasi 20-Fold LOSO
 
-Proyek ini telah diuji menggunakan **Python 3.12 (64-bit)** pada Windows dengan `mediapipe 1.1.1` (Tasks API).
+Evaluasi utama memakai rata-rata per partisipan (**Subject-Level Mean ± SD**, *scaler* bebas kebocoran data):
 
-### 3.1. Membuat Virtual Environment dan Memasang Dependensi
+| Model | F1 `raw` (Mean±SD) | F1 `calibrated` (Mean±SD) | Δ Macro-F1 | Akurasi `calibrated` | Artefak Terbaik |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **Rule-Based Baseline** | 62.58% ± 23.56% | **73.15% ± 20.55%** | **+10.57%** | **77.42% ± 17.88%** | `best_model_calibrated.joblib` |
+| **MLP Neural Net** | 63.21% ± 24.15% | 71.09% ± 22.59% | +7.88% | 74.34% ± 21.42% | `calibrated_mlp.joblib` |
+| **Random Forest** | **63.56% ± 23.64%** | 70.48% ± 21.02% | +6.92% | 74.42% ± 19.88% | `best_model_raw.joblib` |
+| **SVM (RBF)** | 63.10% ± 21.06% | 69.89% ± 19.00% | +6.79% | 74.44% ± 17.57% | `calibrated_svm.joblib` |
 
-Jalankan perintah berikut di PowerShell dari direktori root proyek:
+> Kalibrasi individual terbukti menaikkan performa klasifikasi di **seluruh model** (+6.79% hingga +10.57% Macro-F1). Laporan per kelas dan statistik Wilcoxon lengkap tersimpan di `results/classification_reports/loso_evaluation_report.md`.
+
+---
+
+## 3. Instalasi & Perintah Cepat (Quick Start)
+
+Prasyarat: **Python 3.12 (64-bit)** pada Windows dan file model MediaPipe di `models/mediapipe/pose_landmarker_full.task`.
 
 ```powershell
+# 1. Buat & pasang dependensi pada virtual environment (.venv)
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-```
 
-### 3.2. Mengunduh File Model MediaPipe PoseLandmarker (`.task`)
-
-MediaPipe Tasks API membutuhkan bundel model `.task` di `models/mediapipe/pose_landmarker_full.task`. Jika belum tersedia, unduh dengan perintah PowerShell berikut:
-
-```powershell
+# 2. Unduh model MediaPipe PoseLandmarker (jika belum ada)
 New-Item -ItemType Directory -Force models\mediapipe | Out-Null
 Invoke-WebRequest `
   -Uri "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task" `
   -OutFile "models\mediapipe\pose_landmarker_full.task"
-```
 
----
-
-## 4. Perintah Cepat untuk Menguji Sistem
-
-Semua perintah di bawah ini telah diuji dan dapat langsung dijalankan:
-
-```powershell
-# 1. Jalankan seluruh unit test otomatis (50 pengujian)
+# 3. Jalankan unit test (62 pengujian otomatis)
 .\.venv\Scripts\python.exe -m pytest -v
 
-# 2. Verifikasi kesiapan konfigurasi & model MediaPipe tanpa membuka webcam
-.\.venv\Scripts\python.exe src/04_realtime_app.py --check-only
-
-# 3. Lihat daftar manifest sesi yang tercatat
-.\.venv\Scripts\python.exe src/03_validate_dataset.py --list-sessions
-
-# 4. Lihat opsi CLI masing-masing skrip
-.\.venv\Scripts\python.exe src/01_collect_data.py --help
-.\.venv\Scripts\python.exe src/02_extract_features.py --help
-.\.venv\Scripts\python.exe src/03_validate_dataset.py --help
-.\.venv\Scripts\python.exe src/04_realtime_app.py --help
+# 4. Jalankan web pemantauan postur real-time (Sikap · port 8001)
+.\.venv\Scripts\python.exe web/demo/demo_server.py --port 8001
 ```
 
----
-
-## 5. Cara Merekam Data Melalui Webcam (Mode A)
-
-Jalankan perintah:
+### Perintah Pipeline Lainnya (Berdasarkan Tahap)
 
 ```powershell
+# Tahap 1: Perekaman dataset (Mode A Webcam / Mode B Video / Web Recorder)
 .\.venv\Scripts\python.exe src/01_collect_data.py --participant P001 --session S001
-```
-
-Jika argumen `--participant` atau `--session` tidak diberikan, program akan memintanya melalui terminal sebelum membuka webcam.
-
-### Alur Sesi Mode A
-
-1. **Pemeriksaan kamera:** Sistem memastikan webcam dapat dibuka dan membaca frame.
-2. **Fase kalibrasi (30 detik):** Partisipan duduk dalam postur netral/tegak selama 30 detik. Data kalibrasi disimpan di `calibration_frames.csv` dan `calibration_reference.json` (terpisah dari sampel berlabel).
-3. **Perekaman 4 kelas berurutan:** `tegak`, `kepala_maju`, `membungkuk`, dan `miring` (durasi target default 40 detik per kelas, minimum 30 detik, dapat diatur di `config/settings.yaml`).
-4. **Kontrol tombol selama perekaman:**
-   * `SPACE`: Mulai segmen / Jeda (*pause*) / Lanjutkan (*resume*). Waktu jeda tidak dihitung ke dalam durasi rekaman aktif.
-   * `R`: Ulangi segmen yang sedang berlangsung. Data kelas sebelumnya pada sesi *staging* akan **diganti secara terkontrol**, bukan digandakan.
-   * `1` / `2` / `3` / `4`: Pilih ulang kelas tertentu (`1=tegak`, `2=kepala_maju`, `3=membungkuk`, `4=miring`) saat berada pada mode siap atau layar ringkasan.
-   * `C`: Ulangi pengambilan kalibrasi 30 detik.
-   * `F`: Konfirmasi dan finalisasi sesi pada layar ringkasan akhir.
-   * `Q` atau `ESC`: Batalkan sesi. Seluruh data sementara (`data/staging/` & manifest) untuk sesi/partisipan yang tidak dilanjutkan akan **dihapus bersih secara otomatis**, sehingga tidak meninggalkan residu dan tidak pernah masuk ke dataset final.
-
----
-
-## 6. Cara Menyiapkan dan Memproses Empat Video per Partisipan (Mode B)
-
-### 6.1. Struktur dan Penamaan File Video
-
-Tempatkan empat file video untuk setiap partisipan di dalam `data/raw_videos/<participant_id>/`:
-
-```text
-data/raw_videos/
-└── P001/
-    ├── tegak.mp4
-    ├── kepala_maju.mp4
-    ├── membungkuk.mp4
-    └── miring.mp4
-```
-
-### 6.2. Aturan Protokol Empat Video
-
-1. **Keempat video wajib tersedia**, dapat dibuka, dan tidak rusak.
-2. **Aturan khusus `tegak.mp4`:**
-   * **30 detik pertama** (`0.0 <= t < 30.0` detik) digunakan **hanya sebagai fase kalibrasi** postur netral dan **tidak dimasukkan** sebagai sampel kelas `tegak`.
-   * **Bagian setelah 30 detik** (`t >= 30.0` detik) diproses sebagai sampel berlabel `tegak` (minimal berdurasi `class_min_seconds`, yaitu 30 detik, sehingga total durasi `tegak.mp4` minimal **60 detik**).
-   * Jika `tegak.mp4` kurang dari 60 detik, sesi ditolak pada tahap *preflight* dengan pesan kesalahan yang jelas (durasi kalibrasi tidak pernah dikurangi secara diam-diam).
-3. Tiga video lainnya (`kepala_maju.mp4`, `membungkuk.mp4`, `miring.mp4`) masing-masing berdurasi minimal 30 detik dan seluruhnya diproses sebagai sampel kelas terkait.
-
-### 6.3. Perintah Eksekusi Mode B
-
-```powershell
-# Periksa kelayakan 4 video tanpa menjalankan ekstraksi MediaPipe (preflight)
-.\.venv\Scripts\python.exe src/02_extract_features.py --participant P001 --preflight-only
-
-# Proses satu partisipan hingga finalisasi CSV
-.\.venv\Scripts\python.exe src/02_extract_features.py --participant P001 --session S001
-
-# Proses beberapa partisipan sekaligus
-.\.venv\Scripts\python.exe src/02_extract_features.py --participant P001 P002 P003 --session S001
-
-# Proses seluruh folder partisipan yang ada di data/raw_videos/
 .\.venv\Scripts\python.exe src/02_extract_features.py --all --session S001
+.\.venv\Scripts\python.exe web/server.py --port 8000
 
-# Proses ulang sesi yang sudah ada secara terkontrol (tanpa menggandakan baris)
-.\.venv\Scripts\python.exe src/02_extract_features.py --participant P001 --session S001 --overwrite
-```
-
----
-
-## 7. Aturan Penamaan ID Partisipan, Sesi, dan Video
-
-* **`participant_id`:** Wajib menggunakan kode pseudonim sesuai pola `^P[0-9]{3}$` (contoh: `P001`, `P002`, ..., `P020`). **Dilarang menggunakan nama pribadi partisipan.**
-* **`session_id`:** Wajib mengikuti pola `^S[0-9]{3}$` (contoh: `S001`, `S002`).
-* **Nama video Mode B:** Harus persis sama dengan nama empat kelas (`tegak`, `kepala_maju`, `membungkuk`, `miring`) dengan ekstensi `.mp4`, `.avi`, `.mov`, atau `.mkv`.
-
----
-
-## 8. Protokol Kalibrasi 30 Detik Per Pengguna
-
-1. Kalibrasi merepresentasikan **referensi geometri individual** pada postur netral/tegak selama 30 detik, bukan model klasifikasi dan bukan statistik lintas-partisipan.
-2. Hanya frame kalibrasi dengan `is_valid_frame == 1` yang diikutkan dalam perhitungan referensi.
-3. Syarat kelulusan kalibrasi (dikonfigurasi di `config/settings.yaml`):
-   * Durasi segmen kalibrasi $\ge 30.0$ detik.
-   * Jumlah frame valid $\ge 150$ frame (`min_valid_frames`).
-   * Rasio frame valid terhadap frame yang diproses $\ge 0.70$ (`min_valid_ratio`).
-   * Nilai *Median Absolute Deviation* (MAD) setiap fitur selama kalibrasi tidak melampaui batas `max_mad` (menjamin postur netral stabil, tidak banyak bergerak).
-   * Untuk fitur yang ditransformasikan dengan rasio, nilai absolut referensi $|r_f| \ge 0.10$ (`ratio_min_reference`) agar tidak terjadi pembagian dengan nilai mendekati nol.
-4. Untuk setiap fitur $f$, nilai referensi dihitung menggunakan statistik *robust* **median**:
-   $$r_f = \operatorname{median}\left(\{x_{i,f} \mid i \in \text{frame kalibrasi valid}\}\right)$$
-   dan disimpan bersama nilai $\text{MAD}_f = \operatorname{median}(|x_{i,f} - r_f|)$ di `calibration_reference.json`.
-5. Referensi kalibrasi hanya diterapkan pada sampel dari `participant_id` dan `session_id` yang bersangkutan.
-
----
-
-## 9. Definisi Fitur Geometris, Rumus, Satuan, dan Transformasi Kalibrasi
-
-### 9.1. Konvensi Koordinat dan Landmark (`feature_version = 1.0.0`)
-
-* Landmark MediaPipe Pose yang diekstrak (diverifikasi terhadap `mediapipe.tasks.python.vision.PoseLandmark`):
-  `NOSE` (0), `LEFT_EAR` (7), `RIGHT_EAR` (8), `LEFT_SHOULDER` (11), dan `RIGHT_SHOULDER` (12).
-* Koordinat ternormalisasi $(x_{\text{norm}}, y_{\text{norm}}) \in [0, 1]^2$ dikonversi secara eksplisit ke satuan piksel sebelum perhitungan geometri:
-  $$x = x_{\text{norm}} \cdot W, \qquad y = y_{\text{norm}} \cdot H$$
-  dengan $W$ = lebar frame (`frame_width`) dan $H$ = tinggi frame (`frame_height`). Sumbu $x$ mengarah ke kanan gambar dan sumbu $y$ mengarah ke **bawah** gambar.
-* Titik tengah bahu (*shoulder midpoint*) $\text{SM}$ dan lebar bahu (*shoulder width*) $\text{SW}$:
-  $$\text{SM}_x = \frac{x_{\text{LS}} + x_{\text{RS}}}{2}, \qquad \text{SM}_y = \frac{y_{\text{LS}} + y_{\text{RS}}}{2}, \qquad \text{SW} = \sqrt{(x_{\text{RS}} - x_{\text{LS}})^2 + (y_{\text{RS}} - y_{\text{LS}})^2}$$
-* Titik tengah telinga (*ear midpoint*) $\text{EM}_y = \frac{y_{\text{LE}} + y_{\text{RE}}}{2}$ dan jarak Euclid antartelinga $\text{EW} = \sqrt{(x_{\text{RE}} - x_{\text{LE}})^2 + (y_{\text{RE}} - y_{\text{LE}})^2}$.
-* Normalisasi jarak dengan $\text{SW}$ menghasilkan fitur tak berdimensi (dalam satuan lebar bahu) yang **mengurangi**, namun tidak sepenuhnya menghilangkan, pengaruh variasi jarak atau perspektif kamera.
-
-### 9.2. Tabel Spesifikasi Kelima Fitur (`calibration_version = 1.0.0`)
-
-| No | Nama Dasar Fitur (`<f>`) | Kolom Mentah & Terkalibrasi | Definisi & Rumus Fitur Mentah (`raw_<f>`) | Satuan Mentah | Rumus Kalibrasi (`cal_<f>`) | Satuan Terkalibrasi | Kondisi Tidak Valid (`NaN`) |
-| :- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | `nose_shoulder_vdist_norm` | `raw_nose_shoulder_vdist_norm`<br>`cal_nose_shoulder_vdist_norm` | Jarak vertikal hidung di atas titik tengah bahu dibagi lebar bahu:<br>$$\frac{\text{SM}_y - y_{\text{NOSE}}}{\text{SW}}$$ | Tanpa satuan (lebar bahu) | **Rasio:**<br>$$\frac{\text{raw}}{r_f}$$<br>($1.0$ = sama dengan postur netral) | Rasio terhadap netral (tanpa satuan) | `NOSE` / bahu tidak terdeteksi, visibilitas $< 0.5$, di luar frame, atau $\text{SW} < 30\text{ px}$ |
-| 2 | `nose_shoulder_hoffset_norm` | `raw_nose_shoulder_hoffset_norm`<br>`cal_nose_shoulder_hoffset_norm` | Pergeseran horizontal hidung relatif titik tengah bahu dibagi lebar bahu ($+$ ke kanan gambar):<br>$$\frac{x_{\text{NOSE}} - \text{SM}_x}{\text{SW}}$$ | Tanpa satuan (lebar bahu) | **Selisih:**<br>$$\text{raw} - r_f$$<br>(karena $r_f \approx 0$ pada postur netral) | Selisih lebar bahu (tanpa satuan) | Sama seperti fitur #1 |
-| 3 | `ear_shoulder_width_ratio` | `raw_ear_shoulder_width_ratio`<br>`cal_ear_shoulder_width_ratio` | Rasio jarak Euclid antartelinga terhadap lebar bahu:<br>$$\frac{\text{EW}}{\text{SW}}$$ | Tanpa satuan (rasio jarak) | **Rasio:**<br>$$\frac{\text{raw}}{r_f}$$ | Rasio terhadap netral (tanpa satuan) | Salah satu telinga / bahu tidak valid, visibilitas $< 0.5$, atau $\text{SW} < 30\text{ px}$ |
-| 4 | `shoulder_angle_deg` | `raw_shoulder_angle_deg`<br>`cal_shoulder_angle_deg` | Kemiringan garis bahu terhadap sumbu horizontal ($A$ = bahu kiri-gambar, $B$ = bahu kanan-gambar; $+$ bila bahu kanan-gambar lebih tinggi):<br>$$\operatorname{deg}\!\left(\operatorname{atan2}(y_A - y_B,\; x_B - x_A)\right)$$ | Derajat ($^\circ$) | **Selisih:**<br>$$\text{raw} - r_f$$<br>(karena $r_f \approx 0^\circ$ pada postur netral) | Selisih derajat ($^\circ$) | Bahu tidak valid atau $\text{SW} < 30\text{ px}$ |
-| 5 | `ear_shoulder_vdist_norm` | `raw_ear_shoulder_vdist_norm`<br>`cal_ear_shoulder_vdist_norm` | Jarak vertikal titik tengah telinga di atas titik tengah bahu dibagi lebar bahu:<br>$$\frac{\text{SM}_y - \text{EM}_y}{\text{SW}}$$ | Tanpa satuan (lebar bahu) | **Selisih:**<br>$$\text{raw} - r_f$$ | Selisih lebar bahu (tanpa satuan) | Sama seperti fitur #3 |
-
-* **Kebijakan nilai tidak valid:** Fitur yang gagal dihitung selalu diisi `NaN` (bukan `0`, karena `0` adalah nilai geometris yang sah untuk pergeseran horizontal maupun sudut bahu). Frame dengan `is_valid_frame == 0` dicatat lengkap beserta `rejection_reason` di CSV diagnostik pada `data/staging/`, namun **tidak dimasukkan** ke CSV dataset final berlabel.
-
----
-
-## 10. Skema CSV dan Contoh Baris Ilustratif
-
-Satu baris pada seluruh file CSV merepresentasikan **satu frame** yang diproses.
-
-### 10.1. Daftar Kolom Dataset Berlabel (`23 kolom`)
-
-Dataset fitur mentah (`features_raw.csv` & `dataset_features_raw.csv`) dan dataset fitur terkalibrasi (`features_calibrated.csv` & `dataset_features_calibrated.csv`) berbagi **18 kolom metadata** yang identik dan berelasi 1-ke-1 melalui `sample_id`:
-
-1. `participant_id` (`str`): ID pseudonim partisipan, mis. `P001`.
-2. `session_id` (`str`): ID sesi, mis. `S001`.
-3. `sample_id` (`str`): Kunci unik global per frame (`<PID>_<SID>_<label>_<source_segment>_<frame_index>`).
-4. `label` (`str`): Kelas postur (`tegak` | `kepala_maju` | `membungkuk` | `miring`).
-5. `phase` (`str`): Selalu `sample` pada dataset berlabel (`calibration` hanya ada di `calibration_frames.csv`).
-6. `frame_index` (`int`): Indeks frame pada segmen/video sumber ($\ge 0$).
-7. `timestamp_seconds` (`float`): Timestamp frame dalam detik.
-8. `source_mode` (`str`): `webcam` atau `video`.
-9. `source_video` (`str`): Nama file video sumber (Mode B) atau string kosong `""` (Mode A).
-10. `source_segment` (`str`): Identitas segmen perekaman (mis. `video_tegak` atau `webcam_tegak_t1`).
-11. `frame_width` (`int`): Lebar frame dalam piksel.
-12. `frame_height` (`int`): Tinggi frame dalam piksel.
-13. `schema_version` (`str`): Versi skema tabel (`1.0.0`).
-14. `feature_version` (`str`): Versi rumus fitur mentah (`1.0.0`).
-15. `calibration_version` (`str`): Versi rumus kalibrasi (`1.0.0`).
-16. `landmark_quality` (`float`): Visibilitas minimum di antara landmark wajib pada frame tersebut ($0..1$).
-17. `is_valid_frame` (`int`): `1` (semua baris pada dataset berlabel final wajib bernilai `1`).
-18. `ear_features_valid` (`int`): `1` jika kedua landmark telinga valid dan fitur telinga terisi.
-19–23. **Lima kolom fitur:**
-   * Pada CSV mentah: `raw_nose_shoulder_vdist_norm`, `raw_nose_shoulder_hoffset_norm`, `raw_ear_shoulder_width_ratio`, `raw_shoulder_angle_deg`, `raw_ear_shoulder_vdist_norm`.
-   * Pada CSV terkalibrasi: `cal_nose_shoulder_vdist_norm`, `cal_nose_shoulder_hoffset_norm`, `cal_ear_shoulder_width_ratio`, `cal_shoulder_angle_deg`, `cal_ear_shoulder_vdist_norm`.
-
-### 10.2. Contoh Baris Ilustratif (CONTOH FORMAT — BUKAN DATA PENELITIAN)
-
-```csv
-participant_id,session_id,sample_id,label,phase,frame_index,timestamp_seconds,source_mode,source_video,source_segment,frame_width,frame_height,schema_version,feature_version,calibration_version,landmark_quality,is_valid_frame,ear_features_valid,raw_nose_shoulder_vdist_norm,raw_nose_shoulder_hoffset_norm,raw_ear_shoulder_width_ratio,raw_shoulder_angle_deg,raw_ear_shoulder_vdist_norm
-P001,S001,P001_S001_tegak_video_tegak_0000450,tegak,sample,450,30.0,video,tegak.mp4,video_tegak,1280,720,1.0.0,1.0.0,1.0.0,0.982,1,1,0.5214,0.0082,0.4431,0.612,0.5589
-```
-
-*(Baris di atas murni ilustrasi skema kolom dan tidak berasal dari partisipan penelitian.)*
-
----
-
-## 11. Cara Membaca Laporan Validasi
-
-Setiap kali sesi difinalisasi atau `src/03_validate_dataset.py` dijalankan, sistem menyimpan laporan dalam format Markdown (`.md`) dan JSON (`.json`) di `results/validation_reports/`:
-
-* **Status `LULUS (PASSED)` / `GAGAL (FAILED)`:** Ditentukan oleh ada tidaknya temuan berkategori `error`. Satu `error` saja akan mencegah sesi masuk ke dataset final.
-* **Tabel Ringkasan Kelas:** Menampilkan durasi aktual, jumlah frame dibaca, diproses, valid, ditolak, dan rasio valid per kelas.
-* **Tabel Distribusi Frame vs Sesi vs Partisipan:** Membedakan antara ketidakseimbangan jumlah frame per kelas dan jumlah sesi/partisipan.
-* **Daftar `Error` dan `Peringatan`:** Setiap kode temuan (mis. `calibration_leakage`, `too_few_frames`, `frame_imbalance`) disertai penjelasan dan rekomendasi tindakan perbaikan.
-
----
-
-## 12. Cara Memfinalisasi dan Menggabungkan CSV
-
-* Pada Mode A (webcam), finalisasi dilakukan saat menekan `[F]` di layar ringkasan akhir.
-* Pada Mode B (video), finalisasi dilakukan otomatis di akhir `src/02_extract_features.py` (kecuali diberi argumen `--stage-only`).
-* Untuk memeriksa atau memfinalisasi sesi yang sudah ada di `data/staging/` serta membangun ulang dataset gabungan secara idempoten:
-
-```powershell
-# Periksa sesi staging tanpa memfinalisasi
-.\.venv\Scripts\python.exe src/03_validate_dataset.py --check-session P001 S001
-
-# Finalisasi sesi staging ke data/processed_csv/ dan perbarui dataset gabungan
-.\.venv\Scripts\python.exe src/03_validate_dataset.py --finalize-session P001 S001
-
-# Bangun ulang dataset gabungan dari seluruh sesi berstatus finalized & jalankan validasi penuh
+# Tahap 2: Audit manifest, validasi, & bangun ulang dataset gabungan
+.\.venv\Scripts\python.exe src/03_validate_dataset.py --list-sessions
 .\.venv\Scripts\python.exe src/03_validate_dataset.py --rebuild
 
-# Hapus bersih satu sesi atau seluruh data milik seorang partisipan yang batal/tidak dilanjutkan
-.\.venv\Scripts\python.exe src/03_validate_dataset.py --delete-session P001 S001
-.\.venv\Scripts\python.exe src/03_validate_dataset.py --delete-participant P001
-
-# Hapus bersih seluruh sesi yang belum selesai (in_progress / validation_failed / cancelled)
-.\.venv\Scripts\python.exe src/03_validate_dataset.py --purge-unfinished
+# Tahap 3: Latih ulang seluruh model & buat laporan evaluasi 20-fold LOSO
+.\.venv\Scripts\python.exe src/05_train_models.py
 ```
 
-Proses `rebuild` tidak pernah melakukan *append* buta; dataset gabungan selalu disusun ulang dari daftar manifest berstatus `finalized` dan diverifikasi bebas duplikasi `sample_id`.
+---
+
+## 4. Ringkasan 5 Fitur Geometris & Kalibrasi
+
+Sistem mengekstrak 5 landmark MediaPipe Pose (`NOSE`, `LEFT_EAR`, `RIGHT_EAR`, `LEFT_SHOULDER`, `RIGHT_SHOULDER`) menjadi 5 fitur tak terikat skala jarak menggunakan lebar bahu ($\text{SW}$):
+
+| Fitur (`<f>`) | Definisi Mentah (`raw_<f>`) | Metode Kalibrasi (`cal_<f>`) |
+| :--- | :--- | :--- |
+| `nose_shoulder_vdist_norm` | Jarak vertikal hidung ke titik tengah bahu / $\text{SW}$ | Rasio: $\text{raw} / r_f$ |
+| `nose_shoulder_hoffset_norm` | Pergeseran horizontal hidung ke titik tengah bahu / $\text{SW}$ | Selisih: $\text{raw} - r_f$ |
+| `ear_shoulder_width_ratio` | Jarak antartelinga / $\text{SW}$ | Rasio: $\text{raw} / r_f$ |
+| `shoulder_angle_deg` | Sudut kemiringan garis bahu ($^\circ$) | Selisih: $\text{raw} - r_f$ |
+| `ear_shoulder_vdist_norm` | Jarak vertikal titik tengah telinga ke bahu / $\text{SW}$ | Selisih: $\text{raw} - r_f$ |
+
+Nilai referensi $r_f$ dihitung dari **median** frame kalibrasi netral valid, sehingga menjaga privasi dan menghindari ketergantungan bentuk tubuh antar-pengguna.
 
 ---
 
-## 13. Cara Memperbaiki Sesi yang Gagal
+## 5. Format Output JSON Sesi Web (`SessionTracker`)
 
-Jika suatu sesi berstatus `validation_failed` atau `in_progress`:
+Saat pengguna menyelesaikan pemantauan melalui tombol **Akhiri sesi** di web demo, `finishSession()` merangkum metrik perilaku in-memory ke `results/logs/sessions/<session_id>.json` (dan siap diunduh lewat tombol **Unduh JSON**):
 
-1. Baca laporan di `results/validation_reports/` atau jalankan:
-   ```powershell
-   .\.venv\Scripts\python.exe src/03_validate_dataset.py --check-session P001 S001
-   ```
-2. **Jika menggunakan Mode A (webcam):**
-   * Jalankan kembali `python src/01_collect_data.py --participant P001 --session S001` untuk melanjutkan segmen yang belum selesai atau tekan `1..4` / `C` guna mengulang kelas/kalibrasi yang gagal, lalu tekan `F`.
-   * Atau gunakan `--overwrite` bila ingin mengulang seluruh sesi dari awal.
-3. **Jika menggunakan Mode B (video):**
-   * Perbaiki atau ganti file video yang bermasalah di `data/raw_videos/P001/`, lalu jalankan kembali dengan flag `--overwrite`:
-     ```powershell
-     .\.venv\Scripts\python.exe src/02_extract_features.py --participant P001 --session S001 --overwrite
-     ```
-
----
-
-## 14. Aturan Pencegahan Data Leakage untuk Evaluasi LOSO
-
-Walaupun pelatihan model belum dikerjakan pada tahap ini, desain dataset dan eksperimen selanjutnya wajib mematuhi aturan berikut:
-
-1. **Pembagian data berbasis subjek (`participant_id`):** Evaluasi utama wajib menggunakan **Leave-One-Subject-Out (LOSO)**. Dilarang menggunakan *random split* per baris/frame karena frame berdekatan dari rekaman yang sama memiliki korelasi temporal tinggi.
-2. **Isolasi partisipan uji:** Seluruh baris berlabel milik partisipan uji $P_k$ hanya boleh berada di *test fold* pada iterasi pengujian $P_k$.
-3. **Fitting prapemrosesan hanya pada data latih:** `StandardScaler`, seleksi fitur, penyeimbangan kelas, dan pencarian *hyperparameter* (gunakan `GroupKFold` berbasis `participant_id` di dalam data latih) wajib di-*fit* **hanya pada partisipan latih** di setiap fold.
-4. **Penggunaan kalibrasi individual yang sah:** Referensi kalibrasi milik partisipan uji $P_k$ (yang diambil dari 30 detik postur netral tanpa label) **boleh** digunakan untuk menghitung fitur terkalibrasi `cal_*` milik $P_k$, karena kalibrasi 30 detik merupakan bagian dari protokol pemakaian sistem oleh pengguna baru. Namun referensi kalibrasi $P_k$ **tidak boleh** dipakai untuk melatih model atau memilih *hyperparameter*.
-5. **Ketergantungan antar-frame:** Jumlah baris frame pada CSV tidak boleh diklaim sebagai jumlah sampel independen; unit pengamatan independen utama adalah partisipan.
-
----
-
-## 15. Cara Menjalankan Unit Test dan Checklist Pilot
-
-### 15.1. Unit Test Otomatis
-
-```powershell
-.\.venv\Scripts\python.exe -m pytest -v
+```json
+{
+  "session_id": "<uuid-atau-ses_timestamp>",
+  "start_time": "<ISO-8601>",
+  "end_time": "<ISO-8601>",
+  "total_duration_seconds": 120,
+  "calibration_baseline": { "nose_shoulder_vdist_norm": 0.52, "...": "..." },
+  "behavioral_summary": {
+    "distribution_seconds": { "tegak": 90, "kepala_maju": 15, "membungkuk": 10, "miring": 5 },
+    "distribution_percentage": { "tegak": 75.0, "kepala_maju": 12.5, "membungkuk": 8.33, "miring": 4.17 },
+    "total_transitions": 4,
+    "max_consecutive_bad_posture_sec": 12,
+    "average_confidence": 0.842,
+    "average_confidence_per_class": { "tegak": 0.88, "kepala_maju": 0.79, "membungkuk": 0.76, "miring": 0.85 }
+  }
+}
 ```
 
-Seluruh data pada folder `tests/` bersifat sintetis dan hanya ditulis ke direktori sementara `pytest` (`tmp_path`), sehingga tidak pernah mencemari folder `data/`.
+---
 
-### 15.2. Checklist Manual Pelaksanaan Pilot (2–3 Partisipan)
+## 6. Struktur Direktori Utama
 
-Sebelum mengumpulkan data ~20 partisipan utama, jalankan uji pilot pada 2–3 partisipan (`P001`–`P003`) dan verifikasi daftar berikut:
-
-- [ ] Keempat kelas (`tegak`, `kepala_maju`, `membungkuk`, `miring`) terekam lengkap untuk setiap partisipan pilot.
-- [ ] Fase kalibrasi 30 detik tersimpan terpisah di `calibration_frames.csv` & `calibration_reference.json` dan tidak muncul di CSV sampel berlabel.
-- [ ] Kontrol jeda (`SPACE`), lanjutkan (`SPACE`), ulang kelas (`R` / `1..4`), dan pembatalan (`Q`/`ESC`) berfungsi sesuai harapan pada Mode A.
-- [ ] Jika menggunakan Mode B, pemrosesan ulang video dengan `--overwrite` menghasilkan jumlah baris yang konsisten tanpa duplikasi.
-- [ ] Laporan di `results/validation_reports/` menunjukkan status **LULUS (PASSED)** dengan `0 error`.
-- [ ] Perintah `.\.venv\Scripts\python.exe src/03_validate_dataset.py --rebuild` menghasilkan `dataset_features_raw.csv` dan `dataset_features_calibrated.csv` secara konsisten.
+```text
+posture-monitoring-system/
+├── config/settings.yaml                  # Konfigurasi terpusat (ambang, durasi, FPS, hyperparameter model)
+├── data/
+│   ├── raw_videos/                       # Video input Mode B per partisipan (diabaikan Git)
+│   ├── staging/                          # Buffer sementara sesi sebelum validasi lulus (diabaikan Git)
+│   ├── processed_csv/                    # CSV per partisipan + dataset gabungan final
+│   └── manifests/sessions/               # Manifest JSON status & checksum per sesi
+├── models/
+│   ├── mediapipe/                        # Bundel MediaPipe PoseLandmarker (.task)
+│   └── classifiers/                      # Artefak model terlatih (.joblib) & best_model_*.joblib
+├── results/
+│   ├── classification_reports/           # Laporan evaluasi LOSO (.md, .json) & grafik perbandingan
+│   ├── validation_reports/               # Laporan audit & validasi dataset
+│   └── logs/sessions/                    # Rekapan JSON sesi pemantauan web real-time
+├── scripts/migrate_1_0_0_to_1_1_0.py     # Skrip migrasi dataset & frame skema 1.0.0 -> 1.1.0
+├── src/
+│   ├── 01_collect_data.py                # Mode A: Perekaman dataset webcam (OpenCV)
+│   ├── 02_extract_features.py            # Mode B: Ekstraksi fitur dari video
+│   ├── 03_validate_dataset.py            # Validasi sesi, finalisasi, & rebuild dataset
+│   ├── 04_realtime_app.py                # Aplikasi CLI/OpenCV inspeksi geometri real-time
+│   └── 05_train_models.py                # Pelatihan & evaluasi 20-fold LOSO (RAW vs CALIBRATED)
+├── utils/                                # Modul inti: geometry, calibration, classification, session, validation
+├── web/
+│   ├── server.py                         # Server perekaman data web (port 8000) & integrasi rute /demo/
+│   └── demo/                             # Web pemantauan postur real-time (Sikap, port 8001)
+├── tests/                                # 62 unit test otomatis (sintetis, terisolasi di tmp_path)
+├── AUDIT.md                              # Catatan audit lengkap 28 sesi & pemulihan dataset
+├── PANDUAN_PENGAMBILAN_DATA.md           # Protokol perekaman data partisipan
+└── PANDUAN_PELATIHAN_MODEL.md            # Panduan pelatihan model & eksperimen LOSO
+```
 
 ---
 
-## 16. Batasan Sistem, Privasi Data Video, Kolaborasi Git, dan Prosedur Backup
+## 7. Dokumen Rujukan Lainnya
 
-* **Privasi & Etika Penelitian:**
-  * Selalu gunakan ID pseudonim (`P001`, dst.). Jangan pernah menyimpan nama lengkap, NIM, atau identitas sensitif di dalam nama file, CSV, maupun manifest JSON.
-  * Pengambilan dan penyimpanan rekaman wajah/tubuh bagian atas wajib didasari persetujuan partisipan (*informed consent*) sesuai ketentuan penelitian.
-  * Folder `data/raw_videos/` dan `data/staging/` diabaikan di `.gitignore` agar rekaman video mentah wajah partisipan dan log sementara **tidak pernah terunggah ke repositori Git**.
-* **Aturan Kontribusi Data Melalui Git (Kolaborasi Tim):**
-  1. **Pembagian ID Partisipan per Anggota:** Setiap anggota tim bertanggung jawab atas rentang `participant_id` yang berbeda dan tidak tumpang tindih (contoh: Anggota 1 menangani `P001`–`P010`, Anggota 2 menangani `P011`–`P020`) untuk mencegah konflik penggabungan (*merge conflict*).
-  2. **Validasi Wajib Sebelum Commit:** Hanya sesi berstatus `finalized` yang telah **lolos validasi** (`0 error` pada `python src/03_validate_dataset.py`) yang boleh di-*commit*. File yang dibagikan ke Git untuk setiap partisipan adalah:
-     * `data/processed_csv/participants/<PID>/<SID>/` (`features_raw.csv`, `features_calibrated.csv`, `calibration_frames.csv`, `calibration_reference.json`)
-     * `data/manifests/sessions/<PID>_<SID>.json`
-  3. **Dataset Gabungan Dibuat Ulang dengan Script:** File `data/processed_csv/dataset_features_raw.csv` dan `data/processed_csv/dataset_features_calibrated.csv` sengaja diabaikan oleh `.gitignore` agar tidak menimbulkan konflik Git antar-anggota. Setiap kali selesai melakukan `git pull`, jalankan perintah berikut untuk membangun ulang dataset gabungan secara lokal:
-     ```powershell
-     .\.venv\Scripts\python.exe src/03_validate_dataset.py --rebuild
-     ```
-* **Prosedur Backup:**
-  * Pipeline **tidak menghapus** video mentah secara otomatis setelah ekstraksi.
-  * Cadangkan folder `data/raw_videos/` ke media penyimpanan terenkripsi atau penyimpanan institusi yang aksesnya dibatasi hanya untuk peneliti.
-* **Batasan Geometris:**
-  * Fitur dirancang untuk kamera bawaan laptop yang menghadap depan (*frontal*). Kamera yang terlalu miring ke samping atau pencahayaan ekstrem yang menutupi landmark telinga/bahu akan meningkatkan rasio penolakan frame.
-
----
-
-## 17. Troubleshooting
-
-1. **Webcam tidak dapat dibuka (`Webcam index 0 tidak tersedia`):**
-   * Pastikan webcam tidak sedang dipakai aplikasi lain (Zoom, Teams, Camera).
-   * Periksa *Settings > Privacy & security > Camera* pada Windows.
-   * Coba indeks kamera lain dengan `--camera 1` atau ubah `webcam.camera_index` di `config/settings.yaml`.
-2. **File model MediaPipe tidak ditemukan (`File model MediaPipe tidak ditemukan`):**
-   * Pastikan file `models/mediapipe/pose_landmarker_full.task` sudah diunduh sesuai langkah pada Bagian 3.2.
-3. **Banyak frame ditolak dengan alasan `low_visibility:LEFT_EAR` atau `RIGHT_EAR`:**
-   * Pastikan pencahayaan ruangan cukup dan rambut/aksesori tidak menutupi kedua telinga secara terus-menerus, atau sesuaikan posisi duduk agar wajah menghadap kamera.
-   * Jika penelitian mengizinkan fitur telinga bersifat opsional pada kondisi tertentu, parameter `landmarks.require_ears` di `config/settings.yaml` dapat diatur secara eksplisit (tercatat di hash konfigurasi manifest).
-4. **Video `tegak.mp4` ditolak pada Mode B (`Video tegak terlalu pendek`):**
-   * Ingat bahwa 30 detik pertama `tegak.mp4` dialokasikan untuk kalibrasi dan minimal 30 detik berikutnya untuk sampel kelas `tegak`. Rekam `tegak.mp4` minimal selama **60–75 detik**.
+* [AUDIT.md](AUDIT.md) — Laporan audit 28 sesi rekaman, penyesuaian toleransi, dan finalisasi ke 20 partisipan.
+* [PANDUAN_PELATIHAN_MODEL.md](PANDUAN_PELATIHAN_MODEL.md) — Panduan eksperimen ML & pembacaan evaluasi LOSO.
+* [PANDUAN_PENGAMBILAN_DATA.md](PANDUAN_PENGAMBILAN_DATA.md) — Protokol perekaman partisipan.
+* [web/demo/README.md](web/demo/README.md) — Dokumentasi teknis web pemantauan real-time (`Sikap`).
+* [results/classification_reports/loso_evaluation_report.md](results/classification_reports/loso_evaluation_report.md) — Laporan lengkap metrik LOSO.

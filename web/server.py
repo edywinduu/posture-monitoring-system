@@ -66,6 +66,7 @@ from utils.video_processing import segment_stats  # noqa: E402
 from web.demo.demo_server import (  # noqa: E402
     handle_models as handle_demo_models,
     handle_predict as handle_demo_predict,
+    handle_session_summary as handle_demo_session_summary,
     handle_stats as handle_demo_stats,
     warmup_models as warmup_demo_models,
 )
@@ -543,20 +544,22 @@ class WebRecorderRequestHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
-        if parsed.path in ("/api/save-session", "/api/demo/predict"):
+        if parsed.path in ("/api/save-session", "/api/demo/predict", "/api/demo/session-summary"):
             length = int(self.headers.get("Content-Length", "0"))
             raw_body = self.rfile.read(length) if length > 0 else b"{}"
             try:
                 payload = json.loads(raw_body.decode("utf-8"))
                 if parsed.path == "/api/demo/predict":
                     status, resp = handle_demo_predict(payload)
+                elif parsed.path == "/api/demo/session-summary":
+                    status, resp = handle_demo_session_summary(payload)
                 else:
                     status, resp = handle_save_session(payload)
                 self._send_json(status, resp)
             except Exception as exc:  # noqa: BLE001
                 err_payload = (
                     {"error": str(exc)}
-                    if parsed.path == "/api/demo/predict"
+                    if parsed.path.startswith("/api/demo/")
                     else {"ok": False, "message": f"Server error: {exc}", "issues": []}
                 )
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, err_payload)
@@ -618,6 +621,12 @@ def create_fastapi_app():
         status, resp = handle_demo_predict(payload)
         return JSONResponse(content=resp, status_code=int(status))
 
+    @fapp.post("/api/demo/session-summary")
+    async def api_demo_session_summary(req: Request):
+        payload = await req.json()
+        status, resp = handle_demo_session_summary(payload)
+        return JSONResponse(content=resp, status_code=int(status))
+
     models_dir = PROJECT_ROOT / "models" / "mediapipe"
     if models_dir.exists():
         fapp.mount("/models/mediapipe", StaticFiles(directory=str(models_dir)), name="models")
@@ -673,6 +682,12 @@ def create_flask_app():
     def api_demo_predict():
         payload = request.get_json(force=True, silent=True) or {}
         status, resp = handle_demo_predict(payload)
+        return jsonify(resp), int(status)
+
+    @fl_app.post("/api/demo/session-summary")
+    def api_demo_session_summary():
+        payload = request.get_json(force=True, silent=True) or {}
+        status, resp = handle_demo_session_summary(payload)
         return jsonify(resp), int(status)
 
     @fl_app.get("/models/mediapipe/<path:filename>")
