@@ -22,6 +22,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from utils.classification import (  # noqa: E402
+    CLASS_DISPLAY_NAMES,
     MODEL_DISPLAY_NAMES,
     MODEL_NAMES,
     ClassificationError,
@@ -120,7 +121,7 @@ def _run_check_only(cfg: dict[str, Any], feature_sets: list[str], models: list[s
     for fset, df in datasets.items():
         n_part = int(df["participant_id"].nunique())
         n_rows = int(len(df))
-        counts = {cls: int((df["label"] == cls).sum()) for cls in CLASSES}
+        counts = {CLASS_DISPLAY_NAMES.get(cls, cls): int((df["label"] == cls).sum()) for cls in CLASSES}
         print(f"\n  [OK] Dataset '{fset}': {n_part} partisipan, {n_rows} frame valid")
         print(f"       Kolom fitur : {feature_columns_for(fset)}")
         print(f"       Distribusi  : {counts}")

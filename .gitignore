@@ -19,7 +19,6 @@ data/csv/
 # sedangkan CSV fitur & referensi kalibrasi final per partisipan di
 # data/processed_csv/participants/ dan manifest sesi di data/manifests/sessions/
 # DILACAK Git untuk kolaborasi tim.
-<<<<<<< HEAD
 data/processed_csv/dataset_features_raw.csv
 data/processed_csv/dataset_features_calibrated.csv
 data/processed_csv/dataset_features_*_dev.csv
@@ -27,12 +26,10 @@ data/processed_csv/dataset_features_*_holdout.csv
 
 # CSV hasil ekspor lokal dari aplikasi web
 web/exports/
-=======
 # Frame kalibrasi mentah (calibration_frames.csv) dilarang masuk Git; cukup
 # calibration_reference.json yang dilacak.
 data/processed_csv/dataset_features_*.csv
 data/processed_csv/participants/*/*/calibration_frames.csv
->>>>>>> 17416de48ba6f34aca81ffb1b3d4fb013a576387
 
 # Model biner & artefak pelatihan
 models/*

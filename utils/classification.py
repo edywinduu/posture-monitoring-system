@@ -46,6 +46,12 @@ from utils.schema import (
 from utils.session import _atomic_write_bytes, atomic_write_csv, atomic_write_json, now_iso, rel
 
 MODEL_NAMES: tuple[str, ...] = ("rule_based", "random_forest", "svm", "mlp")
+CLASS_DISPLAY_NAMES: dict[str, str] = {
+    "tegak": "upright",
+    "kepala_maju": "forward_head",
+    "membungkuk": "slouching",
+    "miring": "leaning",
+}
 MODEL_DISPLAY_NAMES: dict[str, str] = {
     "rule_based": "Rule-Based Baseline",
     "random_forest": "Random Forest",
@@ -638,7 +644,7 @@ def _plot_confusion_matrix(res: dict[str, Any], out_path: Path) -> None:
 
     cm = np.array(res["pooled_summary"]["confusion_matrix"], dtype=int)
     cm_norm = np.array(res["pooled_summary"]["confusion_matrix_normalized"], dtype=float)
-    labels = list(CLASSES)
+    labels = [CLASS_DISPLAY_NAMES.get(c, c) for c in CLASSES]
 
     fig, ax = plt.subplots(figsize=(6.2, 5.4), dpi=150)
     im = ax.imshow(cm_norm, interpolation="nearest", cmap="Blues", vmin=0.0, vmax=1.0)
@@ -649,8 +655,8 @@ def _plot_confusion_matrix(res: dict[str, Any], out_path: Path) -> None:
         yticks=np.arange(len(labels)),
         xticklabels=labels,
         yticklabels=labels,
-        ylabel="Label Aktual (Ground Truth)",
-        xlabel="Label Prediksi",
+        ylabel="Actual Label (Ground Truth)",
+        xlabel="Predicted Label",
         title=f"Confusion Matrix (OOF) — {res['display_name']} [{res['feature_set']}]",
     )
     plt.setp(ax.get_xticklabels(), rotation=20, ha="right")
@@ -865,13 +871,30 @@ def write_evaluation_reports(
     atomic_write_csv(part_csv, pd.DataFrame(part_rows))
     written["per_participant_csv"] = rel(part_csv)
 
-    # 3. JSON ringkasan lengkap
+    # 3. JSON ringkasan lengkap (gunakan nama kelas bahasa Inggris untuk laporan)
+    f1_rename = {f"f1_{k}": f"f1_{v}" for k, v in CLASS_DISPLAY_NAMES.items()}
+    eval_results_en: dict[str, dict[str, dict[str, Any]]] = {}
+    for fset, res_map in eval_results.items():
+        eval_results_en[fset] = {}
+        for mname, res in res_map.items():
+            res_copy = dict(res)
+            ps = dict(res["pooled_summary"])
+            ps["per_class"] = {
+                CLASS_DISPLAY_NAMES.get(k, k): v for k, v in ps["per_class"].items()
+            }
+            res_copy["pooled_summary"] = ps
+            res_copy["per_participant"] = [
+                {f1_rename.get(k, k): v for k, v in row.items()}
+                for row in res["per_participant"]
+            ]
+            eval_results_en[fset][mname] = res_copy
+
     summary_payload = {
         "generated_at": now_iso(),
         "versions": cfg.get("versions", {}),
         "classification_config": cfg.get("classification", {}),
         "comparisons": comparisons,
-        "evaluations": eval_results,
+        "evaluations": eval_results_en,
         "model_artifacts": model_artifacts,
         "holdout_results": holdout_results,
     }
